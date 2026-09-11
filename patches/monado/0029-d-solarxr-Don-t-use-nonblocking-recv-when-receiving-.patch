@@ -1,0 +1,38 @@
+From 1fedee39b3e5ef0539631faf72dad6ebec859a11 Mon Sep 17 00:00:00 2001
+From: Sapphire <imsapphire0@gmail.com>
+Date: Sun, 20 Dec 2026 10:45:43 -0500
+Subject: [PATCH 09/10] d/solarxr: Don't use nonblocking recv when receiving
+ message body
+
+Signed-off-by: Sapphire <imsapphire0@gmail.com>
+---
+ src/xrt/drivers/solarxr/solarxr_ipc_socket.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/xrt/drivers/solarxr/solarxr_ipc_socket.c b/src/xrt/drivers/solarxr/solarxr_ipc_socket.c
+index 2d833223b..eb571ce63 100644
+--- a/src/xrt/drivers/solarxr/solarxr_ipc_socket.c
++++ b/src/xrt/drivers/solarxr/solarxr_ipc_socket.c
+@@ -333,9 +333,10 @@ solarxr_ipc_socket_receive(struct solarxr_ipc_socket *const state)
+ 		state->timestamp = os_monotonic_get_ns();
+ 	}
+ 
+-	if (!recv_nonblock(channel, state->buffer, &state->head, state->buffer_len)) {
++	if (ipc_receive(&channel, state->buffer, state->buffer_len) != XRT_SUCCESS) {
+ 		goto fail;
+ 	}
++	state->head += state->buffer_len;
+ 
+ unref:
+ 	xrt_reference_dec(&state->reference);
+@@ -343,6 +344,6 @@ unref:
+ 
+ fail:
+ 	xrt_reference_dec(&state->reference);
+-	solarxr_ipc_socket_destroy(state);
++	shutdown(channel.ipc_handle, SHUT_RDWR); // so solarxr_ipc_socket_wait_timeout fails
+ 	return 0;
+ }
+-- 
+2.56.1
+

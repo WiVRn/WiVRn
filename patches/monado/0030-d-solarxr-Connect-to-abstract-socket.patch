@@ -1,0 +1,222 @@
+From bdc3f5385a7e3b57ddbbfbdad4242d9a7974ffc7 Mon Sep 17 00:00:00 2001
+From: Sapphire <imsapphire0@gmail.com>
+Date: Sun, 20 Dec 2026 10:52:31 -0500
+Subject: [PATCH 10/10] d/solarxr: Connect to abstract socket
+
+Signed-off-by: Sapphire <imsapphire0@gmail.com>
+---
+ src/xrt/drivers/solarxr/solarxr_device.c     | 12 +--
+ src/xrt/drivers/solarxr/solarxr_ipc_socket.c | 82 ++++++++++++--------
+ src/xrt/drivers/solarxr/solarxr_ipc_socket.h |  5 +-
+ 3 files changed, 54 insertions(+), 45 deletions(-)
+
+diff --git a/src/xrt/drivers/solarxr/solarxr_device.c b/src/xrt/drivers/solarxr/solarxr_device.c
+index c0fb60c10..de6d07366 100644
+--- a/src/xrt/drivers/solarxr/solarxr_device.c
++++ b/src/xrt/drivers/solarxr/solarxr_device.c
+@@ -627,9 +627,8 @@ solarxr_network_thread(void *const ptr)
+ 				feeder_mark_unsent(&device->feeder);
+ 			}
+ 
+-			//! @todo Maybe write a better way to silence the logs than passing in RAW log level?
+-			const struct sockaddr_un path = solarxr_ipc_socket_find(U_LOGGING_RAW, "SlimeVRRpc");
+-			if (solarxr_ipc_socket_connect(&device->socket, path)) {
++			//! @todo Silence the logs in solarxr_ipc_socket_connect when reconnecting
++			if (solarxr_ipc_socket_connect(&device->socket, "SlimeVRRpc")) {
+ 				lost_connection = false;
+ 			} else {
+ 				os_nanosleep(U_TIME_1S_IN_NS);
+@@ -967,6 +966,7 @@ solarxr_device_create_xdevs(struct xrt_tracking_origin *const tracking_origin,
+ 	device->base.name = XRT_DEVICE_FB_BODY_TRACKING;
+ 	device->base.device_type = XRT_DEVICE_TYPE_BODY_TRACKER;
+ 	strncpy(device->base.str, "SolarXR IPC Connection", sizeof(device->base.str) - 1);
++	strncpy(device->base.serial, "SolarXR IPC Connection", sizeof(device->base.str) - 1);
+ 	device->base.tracking_origin = tracking_origin;
+ 
+ 	if (device->base.tracking_origin == NULL) {
+@@ -1000,14 +1000,10 @@ solarxr_device_create_xdevs(struct xrt_tracking_origin *const tracking_origin,
+ 		goto fail;
+ 	}
+ 
+-	const struct sockaddr_un path = solarxr_ipc_socket_find(debug_get_log_option_solarxr_log(), "SlimeVRRpc");
+-	if (!solarxr_ipc_socket_connect(&device->socket, path)) {
++	if (!solarxr_ipc_socket_connect(&device->socket, "SlimeVRRpc")) {
+ 		goto fail;
+ 	}
+ 
+-	memcpy(device->base.serial, path.sun_path,
+-	       MIN(sizeof(device->base.serial) - sizeof(char), sizeof(path.sun_path)));
+-
+ 	if (use_trackers) {
+ 		static const enum solarxr_body_part whitelisted_body_parts[] = {
+ 		    SOLARXR_BODY_PART_UPPER_CHEST,    SOLARXR_BODY_PART_HIP,
+diff --git a/src/xrt/drivers/solarxr/solarxr_ipc_socket.c b/src/xrt/drivers/solarxr/solarxr_ipc_socket.c
+index eb571ce63..111eec485 100644
+--- a/src/xrt/drivers/solarxr/solarxr_ipc_socket.c
++++ b/src/xrt/drivers/solarxr/solarxr_ipc_socket.c
+@@ -103,50 +103,44 @@ check_socket_path(const enum u_logging_level log_level, const char path[const])
+ 	return found;
+ }
+ 
+-struct sockaddr_un
+-solarxr_ipc_socket_find(const enum u_logging_level log_level, const char filename[const])
++static bool
++find_socket_path(const enum u_logging_level log_level, const char filename[const], struct sockaddr_un *addr)
+ {
+-	struct sockaddr_un addr = {
+-	    .sun_family = AF_UNIX,
+-	};
+ 	const size_t filename_len = strlen(filename);
+-	if (filename_len >= sizeof(addr.sun_path)) {
+-		U_LOG_IFL_E(log_level, "filename too long");
+-		return (struct sockaddr_un){0};
+-	}
+ 
+ 	// try override path
+ 	const char *override_env;
+ 	int override_path_len = 0;
+ 	if ((override_env = getenv("SLIMEVR_SOCKET_DIR")) != NULL) {
+-		override_path_len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/%s", override_env, filename);
++		override_path_len = snprintf(addr->sun_path, sizeof(addr->sun_path), "%s/%s", override_env, filename);
+ 	}
+ 
+-	if (override_path_len > 0 && (unsigned)override_path_len < sizeof(addr.sun_path) &&
+-	    check_socket_path(log_level, addr.sun_path)) {
+-		return addr;
++	if (override_path_len > 0 && (unsigned)override_path_len < sizeof(addr->sun_path) &&
++	    check_socket_path(log_level, addr->sun_path)) {
++		return true;
+ 	}
+ 
+ 	const ssize_t runtime_dir_len =
+-	    u_file_get_path_in_runtime_dir("", addr.sun_path, sizeof(addr.sun_path) - 1 - filename_len);
+-	if (runtime_dir_len <= 0 || (size_t)runtime_dir_len >= sizeof(addr.sun_path) - 1 - filename_len) {
++	    u_file_get_path_in_runtime_dir("", addr->sun_path, sizeof(addr->sun_path) - 1 - filename_len);
++	if (runtime_dir_len <= 0 || (size_t)runtime_dir_len >= sizeof(addr->sun_path) - 1 - filename_len) {
+ 		U_LOG_IFL_E(log_level, "u_file_get_path_in_runtime_dir() failed");
+-		return (struct sockaddr_un){0};
++		return false;
+ 	}
+ 
+ 	// try path in runtime dir
+-	memcpy(&addr.sun_path[runtime_dir_len], filename, filename_len + 1); // include null terminator
+-	if (check_socket_path(log_level, addr.sun_path)) {
+-		return addr;
++	memcpy(&addr->sun_path[runtime_dir_len], filename, filename_len + 1); // include null terminator
++	if (check_socket_path(log_level, addr->sun_path)) {
++		return true;
+ 	}
+ 
+ 	// try path used by SlimeVR flatpak
+ 	static const char flatpak_runtime_dir[] = ".flatpak/" SLIMEVR_IDENTIFIER "/xdg-run/";
+-	if (sizeof(addr.sun_path) - 1 - filename_len - runtime_dir_len >= sizeof(flatpak_runtime_dir) - 1) {
+-		memcpy(&addr.sun_path[runtime_dir_len], flatpak_runtime_dir, sizeof(flatpak_runtime_dir) - 1);
+-		memcpy(&addr.sun_path[runtime_dir_len + (sizeof(flatpak_runtime_dir) - 1)], filename, filename_len + 1);
+-		if (check_socket_path(log_level, addr.sun_path)) {
+-			return addr;
++	if (sizeof(addr->sun_path) - 1 - filename_len - runtime_dir_len >= sizeof(flatpak_runtime_dir) - 1) {
++		memcpy(&addr->sun_path[runtime_dir_len], flatpak_runtime_dir, sizeof(flatpak_runtime_dir) - 1);
++		memcpy(&addr->sun_path[runtime_dir_len + (sizeof(flatpak_runtime_dir) - 1)], filename,
++		       filename_len + 1);
++		if (check_socket_path(log_level, addr->sun_path)) {
++			return true;
+ 		}
+ 	}
+ 
+@@ -155,26 +149,31 @@ solarxr_ipc_socket_find(const enum u_logging_level log_level, const char filenam
+ 	int path_len = 0;
+ 	if ((env = getenv("XDG_DATA_HOME")) != NULL) {
+ 		path_len =
+-		    snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/" SLIMEVR_IDENTIFIER "/%s", env, filename);
++		    snprintf(addr->sun_path, sizeof(addr->sun_path), "%s/" SLIMEVR_IDENTIFIER "/%s", env, filename);
+ 	} else if ((env = getenv("HOME")) != NULL) {
+-		path_len = snprintf(addr.sun_path, sizeof(addr.sun_path), "%s/.local/share/" SLIMEVR_IDENTIFIER "/%s",
++		path_len = snprintf(addr->sun_path, sizeof(addr->sun_path), "%s/.local/share/" SLIMEVR_IDENTIFIER "/%s",
+ 		                    env, filename);
+ 	}
+ 
+-	if (path_len <= 0 || (unsigned)path_len >= sizeof(addr.sun_path) ||
+-	    !check_socket_path(log_level, addr.sun_path)) {
++	if (path_len <= 0 || (unsigned)path_len >= sizeof(addr->sun_path) ||
++	    !check_socket_path(log_level, addr->sun_path)) {
+ 		U_LOG_IFL_E(log_level, "failed to resolve socket path");
+-		return (struct sockaddr_un){0};
++		return false;
+ 	}
+ 
+-	return addr;
++	return true;
+ }
+ 
+ bool
+-solarxr_ipc_socket_connect(struct solarxr_ipc_socket *const state, const struct sockaddr_un addr)
++solarxr_ipc_socket_connect(struct solarxr_ipc_socket *const state, const char filename[const])
+ {
++	const size_t filename_len = strlen(filename);
+ 	xrt_ipc_handle_t ipc_handle = XRT_IPC_HANDLE_INVALID;
+-	if (addr.sun_family != AF_UNIX) {
++	struct sockaddr_un addr = {0};
++	addr.sun_family = AF_UNIX;
++
++	if (filename_len >= sizeof(addr.sun_path)) {
++		U_LOG_IFL_E(state->log_level, "filename too long");
+ 		goto fail;
+ 	}
+ 
+@@ -183,18 +182,35 @@ solarxr_ipc_socket_connect(struct solarxr_ipc_socket *const state, const struct
+ #else
+ 	const int flags = 0;
+ #endif
+-	ipc_handle = socket(PF_UNIX, SOCK_STREAM | flags, 0);
++	ipc_handle = socket(AF_UNIX, SOCK_STREAM | flags, 0);
+ 	if (ipc_handle == XRT_IPC_HANDLE_INVALID) {
+ 		U_LOG_IFL_E(state->log_level, "socket() failed");
+ 		goto fail;
+ 	}
+ 
++	// First try the abstract socket
++	if (filename_len < sizeof(addr.sun_path) - 1) {
++		strncpy(&addr.sun_path[1], filename, sizeof(addr.sun_path) - 2);
++		U_LOG_IFL_I(state->log_level, "Connecting to abstract domain socket: %s", filename);
++		if (connect(ipc_handle, (const struct sockaddr *)&addr,
++		            offsetof(struct sockaddr_un, sun_path) + filename_len + 1) != 0) {
++			U_LOG_IFL_E(state->log_level, "connect() failed: %s", strerror(errno));
++		} else {
++			goto success;
++		}
++	}
++
++	// Then try the filesystem-backed socket
++	if (!find_socket_path(state->log_level, filename, &addr)) {
++		goto fail;
++	}
+ 	U_LOG_IFL_I(state->log_level, "Connecting to domain socket: %s", addr.sun_path);
+ 	if (connect(ipc_handle, (const struct sockaddr *)&addr, sizeof(addr)) != 0) {
+ 		U_LOG_IFL_E(state->log_level, "connect() failed: %s", strerror(errno));
+ 		goto fail;
+ 	}
+ 
++success:
+ 	// optimistic allocation to avoid needless reallocs during receive
+ 	solarxr_ipc_socket_ensure_capacity(state, 0x1000);
+ 
+diff --git a/src/xrt/drivers/solarxr/solarxr_ipc_socket.h b/src/xrt/drivers/solarxr/solarxr_ipc_socket.h
+index c1718b956..4cc48b2eb 100644
+--- a/src/xrt/drivers/solarxr/solarxr_ipc_socket.h
++++ b/src/xrt/drivers/solarxr/solarxr_ipc_socket.h
+@@ -33,11 +33,8 @@ solarxr_ipc_socket_init(struct solarxr_ipc_socket *state, enum u_logging_level l
+ void
+ solarxr_ipc_socket_destroy(struct solarxr_ipc_socket *state); // thread safe
+ 
+-struct sockaddr_un
+-solarxr_ipc_socket_find(enum u_logging_level log_level, const char filename[]);
+-
+ bool
+-solarxr_ipc_socket_connect(struct solarxr_ipc_socket *state, struct sockaddr_un addr);
++solarxr_ipc_socket_connect(struct solarxr_ipc_socket *state, const char filename[]);
+ 
+ bool
+ solarxr_ipc_socket_wait_timeout(struct solarxr_ipc_socket *state, time_duration_ns timeout); // thread safe
+-- 
+2.56.1
+
