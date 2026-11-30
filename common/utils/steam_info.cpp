@@ -285,8 +285,8 @@ struct app_data
 		switch (section.back())
 		{
 			case common:
-				if (key == "openvrsupport")
-					VR = val;
+				if (key == "openvrsupport" or key == "openxrsupport")
+					VR = VR or val;
 				break;
 			case other:
 				break;
