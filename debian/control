@@ -64,6 +64,21 @@ Depends:
  ${shlibs:Depends},
  ${misc:Depends},
  libcap2-bin,
+ qml6-module-org-kde-coreaddons,
+ qml6-module-org-kde-desktop,
+ qml6-module-org-kde-kirigami,
+ qml6-module-org-kde-kirigamiaddons-formcard,
+ qml6-module-qt-labs-platform,
+ qml6-module-qtcore,
+ qml6-module-qtqml,
+ qml6-module-qtquick,
+ qml6-module-qtquick-controls,
+ qml6-module-qtquick-dialogs,
+ qml6-module-qtquick-layouts,
+ qml6-module-qtquick-templates,
+ qt6-svg-plugins,
+Recommends:
+ adb,
 Description: OpenXR streaming application to a standalone headset
  WiVRn wirelessly connects a standalone VR headset to a Linux
  computer. You can then play PCVR games on the headset while
