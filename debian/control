@@ -63,6 +63,7 @@ Multi-Arch: foreign
 Depends:
  ${shlibs:Depends},
  ${misc:Depends},
+ libcap2-bin,
 Description: OpenXR streaming application to a standalone headset
  WiVRn wirelessly connects a standalone VR headset to a Linux
  computer. You can then play PCVR games on the headset while
