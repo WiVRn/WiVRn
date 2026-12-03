@@ -552,6 +552,12 @@ jobs:
         name: wivrn-server-x86_64.flatpak
         path: flatpak
 
+    - name: Download artifacts (Frame)
+      uses: actions/download-artifact@v8
+      with:
+        name: wivrn-frame-client.zip
+        path: frame
+
     - name: Release
       uses: softprops/action-gh-release@v3
       with:
@@ -561,6 +567,7 @@ jobs:
         files: |
           apk/*.apk
           flatpak/*.flatpak
+          frame/*.zip
 
     - name: Update flatpak manifest for flathub
       if: ${{ steps.flathub-token-check.outputs.available == 'true' }}
