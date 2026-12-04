@@ -17,7 +17,6 @@ Build-Depends:
  libavutil-dev,
  libbsd-dev,
  libboost-all-dev,
- libcap-dev,
  libcjson-dev,
  libcli11-dev,
  libeigen3-dev,
@@ -63,7 +62,6 @@ Multi-Arch: foreign
 Depends:
  ${shlibs:Depends},
  ${misc:Depends},
- libcap2-bin,
  qml6-module-org-kde-coreaddons,
  qml6-module-org-kde-desktop,
  qml6-module-org-kde-kirigami,
