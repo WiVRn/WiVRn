@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 
+import glob
 import os
 import re
 import subprocess
@@ -32,7 +33,9 @@ def get_lib_list(path):
     return libs
 
 
-libs = get_lib_list("build/intermediates/merged_native_libs")
+libs = {}
+for dir in glob.glob("build-android-*/_CPack_Packages/Android/APK/wivrn/lib"):
+    libs = libs | get_lib_list(dir)
 
 # stack trace
 r = re.compile("^.*#[0-9]+ pc ([0-9a-f]+) .*BuildId: ([0-9a-f]*).*")
