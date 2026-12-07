@@ -71,6 +71,8 @@ As Arch package names: git pkgconf glslang cmake jdk17-openjdk librsvg cli11 ktx
 
 OpenSSL build dependencies are also needed, as described [here](https://github.com/openssl/openssl/blob/master/INSTALL.md#prerequisites), in particular perl 5.
 
+CMake 4.5 is required.
+
 #### Android environment
 Download [sdkmanager](https://developer.android.com/tools/sdkmanager) commandline tool and extract it to any directory.
 Create your `ANDROID_HOME` directory, for instance `~/Android`.
@@ -80,32 +82,28 @@ Review and accept the licenses with
 sdkmanager --sdk_root="${HOME}/Android" --licenses
 ```
 
-Install the correct cmake version with
-```bash
-sdkmanager --install "cmake;3.31.5"
-```
-
 #### Apk signing
 Your device may refuse to install an unsigned apk, so you must create signing keys before building the client
 ```
 # Create key, then enter the password and other information that the tool asks for
 keytool -genkey -v -keystore ks.keystore -alias default_key -keyalg RSA -keysize 2048 -validity 10000
-
-# Substitute your password that you entered in the command above instead of YOUR_PASSWORD
-echo signingKeyPassword="YOUR_PASSWORD" > gradle.properties
 ```
 Once you have generated the keys, the apk will be automatically signed at build time
 
 #### Client build
 From the main directory.
 ```bash
-export ANDROID_HOME=~/Android
-export JAVA_HOME=/usr/lib/jvm/java-17-openjdk/
 
-./gradlew assembleRelease
+# Substitute your password that you entered in the keytool command above instead of YOUR_PASSWORD
+
+cmake --preset android-Release -DCPACK_APK_KEYSTORE=ks.keystore -DCPACK_APK_KEYSTORE_PASSWORD="YOUR_PASSWORD" -DCPACK_APK_KEY_ALIAS=default_key -DCPACK_APK_KEY_PASSWORD="YOUR_PASSWORD"
+
+cd build-android-Release
+ninja
+cpack
 ```
 
-Outputs will be in `build/outputs/apk/release/WiVRn-release.apk`
+Outputs will be in `build-android-Release/WiVRn.apk`
 
 #### Install apk with adb
 Before using adb you must enable usb debugging on your device:
@@ -123,7 +121,7 @@ adb start-server
 adb devices
 
 # Install apk
-adb install build/outputs/apk/release/WiVRn-release.apk
+adb install build-android-Release/WiVRn.apk
 
 # When you're done, you can stop the adb server
 adb kill-server
