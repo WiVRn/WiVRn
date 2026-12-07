@@ -76,5 +76,9 @@ body:
   - type: textarea
     attributes:
       label: ADB Logs
-      description: Provide the output of `adb logcat` command.
-      placeholder: Attach the output of adb logcat as a file.
+      description: |
+        Provide the output of `adb logcat` command if relevant (client side issues).\
+        You need android-tools installed on PC, developer mode enabled on headset and have it connected by USB.\
+        On server, run `adb logcat > /tmp/logcat.txt`, reproduce the issue then stop collecting with Ctrl+C.
+      placeholder: |
+        Attach the output of adb logcat as a file.
