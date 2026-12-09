@@ -534,16 +534,16 @@ void decoder::on_media_input_available(AMediaCodec * media_codec, void * userdat
 }
 void decoder::on_media_output_available(AMediaCodec * media_codec, void * userdata, int32_t index, AMediaCodecBufferInfo * bufferInfo)
 {
-	auto self = (decoder *)userdata;
-	self->jobs.push([=]() {
-		auto status = AMediaCodec_releaseOutputBuffer(media_codec, index, true);
-		// will trigger on_image_available through ImageReader
-		if (status != AMEDIA_OK)
-			spdlog::error("AMediaCodec_releaseOutputBuffer: MediaCodec error {}({})",
-			              int(status),
-			              std::string(magic_enum::enum_name(status)).c_str());
-		return false;
-	});
+	(void)userdata;
+	(void)bufferInfo;
+	// Release decoded output buffer directly from the MediaCodec callback to avoid
+	// an extra worker-thread wakeup hop and head-of-line blocking behind queueInputBuffer.
+	auto status = AMediaCodec_releaseOutputBuffer(media_codec, index, true);
+	// will trigger on_image_available through ImageReader
+	if (status != AMEDIA_OK)
+		spdlog::error("AMediaCodec_releaseOutputBuffer: MediaCodec error {}({})",
+		              int(status),
+		              std::string(magic_enum::enum_name(status)).c_str());
 }
 
 static bool hardware_accelerated(AMediaCodec * media_codec)

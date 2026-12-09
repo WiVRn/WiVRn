@@ -34,6 +34,7 @@
 #include "wivrn_client.h"
 #include "wivrn_packets.h"
 #include "xr/space.h"
+#include <condition_variable>
 #include <mutex>
 #include <optional>
 #include <queue>
@@ -75,6 +76,8 @@ private:
 
 	// for frames inside accumulator images
 	std::mutex frames_mutex;
+	std::condition_variable frames_cv;
+	uint64_t last_blitted_frame_index = 0;
 	std::array<std::shared_ptr<wivrn::shard_accumulator::blit_handle>, decoder_count> common_frame(XrTime display_time);
 
 	std::unique_ptr<wivrn_session> network_session;
@@ -149,6 +152,8 @@ private:
 			return;
 
 		state_.compare_exchange_strong(prev, new_state);
+		if (new_state == state::shutdown or new_state == state::stalled)
+			frames_cv.notify_all();
 	}
 
 	client_foveation::center foveation_center;

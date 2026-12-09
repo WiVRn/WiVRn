@@ -137,7 +137,7 @@ NV_ENC_RC_PARAMS video_encoder_nvenc::get_rc_params(uint64_t bitrate, float fram
 	return {
 	        .rateControlMode = NV_ENC_PARAMS_RC_CBR,
 	        .averageBitRate = static_cast<uint32_t>(bitrate),
-	        .vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * 2.0f),
+	        .vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * 1.1f),
 	        .vbvInitialDelay = static_cast<uint32_t>(bitrate / framerate),
 	        .enableLookahead = 0,
 	        .lowDelayKeyFrameScale = 1,

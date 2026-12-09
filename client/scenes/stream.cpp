@@ -641,6 +641,7 @@ void scenes::stream::push_blit_handle(shard_accumulator * decoder, std::shared_p
 			spdlog::info("Stream scene ready at t={}", instance.now());
 		}
 	}
+	frames_cv.notify_one();
 
 	if (handle and not handle->feedback.blitted)
 	{
@@ -663,36 +664,71 @@ std::array<std::shared_ptr<shard_accumulator::blit_handle>, 3> scenes::stream::c
 	if (decoders.empty())
 		return {};
 	std::unique_lock lock(frames_mutex);
+	const bool low_latency = application::get_config().low_latency_display;
+
+	auto collect_common = [&](inplace_vector<shard_accumulator::blit_handle *, decoder_count> & out, bool & out_alpha) {
+		out.clear();
+		out_alpha = decoders[0].latest_frames[0] and decoders[0].latest_frames[0]->view_info.alpha;
+		for (size_t i = 0; i < view_count + out_alpha; ++i)
+		{
+			if (i == 0)
+			{
+				for (const auto & h: decoders[i].latest_frames)
+					if (h)
+						out.push_back(h.get());
+			}
+			else
+			{
+				// clang-format off
+				erase_if(out,
+					[this, i](auto & left)
+					{
+						return std::ranges::none_of(
+							decoders[i].latest_frames,
+							[&left](auto & right)
+							{
+								return right and left->feedback.frame_index == right->feedback.frame_index;
+							});
+					});
+				// clang-format on
+			}
+		}
+	};
+
+	auto max_frame_idx = [](const inplace_vector<shard_accumulator::blit_handle *, decoder_count> & frames) {
+		uint64_t m = 0;
+		for (auto * f: frames)
+			if (f and f->feedback.frame_index > m)
+				m = f->feedback.frame_index;
+		return m;
+	};
+
 	inplace_vector<shard_accumulator::blit_handle *, decoder_count> common_frames;
-	const bool alpha = decoders[0].latest_frames[0] and decoders[0].latest_frames[0]->view_info.alpha;
-	for (size_t i = 0; i < view_count + alpha; ++i)
+	bool alpha = false;
+	collect_common(common_frames, alpha);
+
+	// Just-in-time catch window in low-latency mode: if no frame newer than
+	// last_blitted_frame_index is ready right after xrWaitFrame(), wait up to
+	// 3.0 ms (notified immediately by push_blit_handle() on decode completion).
+	// Defoveate + submit takes ~1.8 ms out of an 8.33 ms 120 Hz frame, so 3.0 ms
+	// leaves >3.5 ms margin before VSync (VsyncDelay stays 0) while catching
+	// slightly-late frames on the same VSync instead of stalling +8.33 ms.
+	if (low_latency and last_blitted_frame_index > 0 and max_frame_idx(common_frames) <= last_blitted_frame_index)
 	{
-		if (i == 0)
-		{
-			for (const auto & h: decoders[i].latest_frames)
-				if (h)
-					common_frames.push_back(h.get());
-		}
-		else
-		{
-			// clang-format off
-			erase_if(common_frames,
-				[this, i](auto & left)
-				{
-					return std::ranges::none_of(
-						decoders[i].latest_frames,
-						[&left](auto & right)
-						{
-							return right and left->feedback.frame_index == right->feedback.frame_index;
-						});
-				});
-			// clang-format on
-		}
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(3000);
+		frames_cv.wait_until(lock, deadline, [&]() {
+			if (state_ == state::shutdown or state_ == state::stalled)
+				return true;
+			collect_common(common_frames, alpha);
+			return max_frame_idx(common_frames) > last_blitted_frame_index;
+		});
+		collect_common(common_frames, alpha);
 	}
+
 	std::array<std::shared_ptr<shard_accumulator::blit_handle>, decoder_count> result;
 	if (not common_frames.empty())
 	{
-		auto picked = application::get_config().low_latency_display
+		auto picked = low_latency
 		        ? std::ranges::max_element(common_frames,
 		                                   std::ranges::less{},
 		                                   [](auto frame) {
@@ -708,6 +744,7 @@ std::array<std::shared_ptr<shard_accumulator::blit_handle>, 3> scenes::stream::c
 
 		assert(*picked);
 		auto frame_index = (*picked)->feedback.frame_index;
+		last_blitted_frame_index = frame_index;
 		for (auto [i, decoder]: utils::enumerate(decoders))
 		{
 			if (alpha or i < view_count)
@@ -734,14 +771,20 @@ std::array<std::shared_ptr<shard_accumulator::blit_handle>, 3> scenes::stream::c
 		{
 			if (alpha or i < view_count)
 			{
-				auto min = std::ranges::min_element(decoder.latest_frames,
-				                                    std::ranges::less{},
-				                                    [display_time](auto frame) {
-					                                    if (not frame)
-						                                    return std::numeric_limits<XrTime>::max();
-					                                    return std::abs(frame->view_info.display_time - display_time);
-				                                    });
-				result[i] = *min;
+				auto picked = low_latency
+				        ? std::ranges::max_element(decoder.latest_frames,
+				                                   std::ranges::less{},
+				                                   [](const auto & frame) {
+					                                   return frame ? frame->feedback.frame_index : uint64_t(0);
+				                                   })
+				        : std::ranges::min_element(decoder.latest_frames,
+				                                   std::ranges::less{},
+				                                   [display_time](const auto & frame) {
+					                                   if (not frame)
+						                                   return std::numeric_limits<XrTime>::max();
+					                                   return std::abs(frame->view_info.display_time - display_time);
+				                                   });
+				result[i] = *picked;
 			}
 		}
 	}
@@ -1336,6 +1379,7 @@ void scenes::stream::setup(const to_headset::video_stream_description & descript
 		return;
 	spdlog::info("Creating decoders, size {}x{}", description.width, description.height);
 	video_stream_description = description;
+	last_blitted_frame_index = 0;
 
 	for (const auto & [stream_index, item]: utils::enumerate(decoders))
 	{

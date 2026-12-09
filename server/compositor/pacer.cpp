@@ -198,6 +198,10 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 	}
 	times.decoded = std::max(times.decoded, offset.from_headset(feedback.received_from_decoder));
 
+	const bool was_jit_waited = feedback.received_from_decoder and
+	        feedback.blitted > feedback.received_from_decoder and
+	        (feedback.blitted - feedback.received_from_decoder) < 400'000;
+
 	if (feedback.stream_index == 0)
 	{
 		if (feedback.frame_index % 60 == 0)
@@ -206,15 +210,19 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 			std::swap(frame_times, frame_times_compute);
 			compute_cv.notify_all();
 		}
-		// adjust phase smoothly to avoid frame-boundary jitter
-		auto d = (frame_duration_ns / 2 + offset.from_headset(feedback.blitted) - last_ns) % frame_duration_ns;
+		// Anchor phase to hardware VSync wake time (avoid phase-walk when client
+		// JIT-waits on frames_cv for a slightly late frame).
+		XrTime anchor_ns = (was_jit_waited and feedback.displayed)
+		        ? (offset.from_headset(feedback.displayed) - mean_render_to_display_ns)
+		        : offset.from_headset(feedback.blitted);
+		auto d = (frame_duration_ns / 2 + anchor_ns - last_ns) % frame_duration_ns;
 		if (d < 0)
 			d += frame_duration_ns;
 		d -= frame_duration_ns / 2;
 		last_ns += d / 32;
 	}
 
-	if (feedback.displayed and feedback.displayed > feedback.blitted and feedback.displayed < feedback.blitted + 100'000'000)
+	if (not was_jit_waited and feedback.displayed and feedback.displayed > feedback.blitted and feedback.displayed < feedback.blitted + 100'000'000)
 		mean_render_to_display_ns = std::lerp(mean_render_to_display_ns, feedback.displayed - feedback.blitted, 0.1);
 }
 void pacer::mark_timing_point(
