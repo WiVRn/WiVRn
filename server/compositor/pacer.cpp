@@ -113,7 +113,7 @@ pacer::pacer(uint64_t frame_duration) :
 		        std::ranges::nth_element(samples, it);
 
 		        int64_t computed = *it + int64_t(client_margin_ms.val * U_TIME_1MS_IN_NS);
-		        int64_t target = std::clamp(computed, int64_t(7.5 * U_TIME_1MS_IN_NS), int64_t(max_safe_ms * U_TIME_1MS_IN_NS));
+		        int64_t target = std::clamp(computed, int64_t(10.2 * U_TIME_1MS_IN_NS), int64_t(max_safe_ms * U_TIME_1MS_IN_NS));
 		        // Asymmetric smoothing: rise fast on decode spikes to prevent VSync misses,
 		        // decay smoothly when pipeline speeds up to avoid phase oscillation.
 		        double alpha = (target > safe_present_to_decoded_ns) ? 0.40 : 0.12;
