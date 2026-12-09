@@ -26,6 +26,7 @@
 #include "math/m_space.h"
 #include "math/m_vec3.h"
 #include "os/os_time.h"
+#include "util/u_logging.h"
 #include "xrt/xrt_defines.h"
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -88,7 +89,8 @@ xrt_space_relation pose_list::extrapolate(const xrt_space_relation & a, const xr
 		xrt_quat dq;
 		math_quat_exp_so3(&dtheta, &dq);
 
-		map_quat(res.pose.orientation) = map_quat(res.pose.orientation) * map_quat(dq);
+		// OpenXR angular_velocity is in baseSpace (world frame) => left-multiply dq * q
+		map_quat(res.pose.orientation) = map_quat(dq) * map_quat(res.pose.orientation);
 	}
 
 	return res;
@@ -312,7 +314,7 @@ std::pair<XrTime, xrt_space_relation> pose_list::get_at(XrTime at_timestamp_ns)
 			else if (s.production_timestamp > newest->production_timestamp + 200'000)
 			{
 				// Strictly fresher IMU packet always wins if within reasonable projection range
-				if (std::abs(s.timestamp - target_ts) <= 15'000'000)
+				if (std::abs(s.timestamp - target_ts) <= 60'000'000)
 					newest = &s;
 			}
 			else if (newest->production_timestamp <= s.production_timestamp + 200'000 and
@@ -356,8 +358,8 @@ std::pair<XrTime, xrt_space_relation> pose_list::get_at(XrTime at_timestamp_ns)
 
 		res = newest->relation;
 		float dt = float(target_ts - newest->timestamp) * 1.e-9f;
-		// Clamp single-step projection delta to avoid wild spikes on tiny timestamp gaps
-		dt = std::clamp(dt, -0.05f, 0.05f);
+		// Clamp forward projection delta to avoid overshoot on tracking drops
+		dt = std::clamp(dt, -0.05f, 0.055f);
 		if (res.relation_flags & XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT)
 			res.pose.position = res.pose.position + res.linear_velocity * dt;
 		if (res.relation_flags & XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT)
@@ -365,8 +367,24 @@ std::pair<XrTime, xrt_space_relation> pose_list::get_at(XrTime at_timestamp_ns)
 			xrt_vec3 dtheta = res.angular_velocity * dt;
 			xrt_quat dq;
 			math_quat_exp_so3(&dtheta, &dq);
-			map_quat(res.pose.orientation) = map_quat(res.pose.orientation) * map_quat(dq);
+			// OpenXR angular_velocity is in baseSpace (world frame) => left-multiply dq * q
+			map_quat(res.pose.orientation) = map_quat(dq) * map_quat(res.pose.orientation);
 			math_quat_normalize(&res.pose.orientation);
+		}
+		if (device == device_id::LEFT_GRIP)
+		{
+			static XrTime last_log_ns = 0;
+			XrTime now_ns = os_monotonic_get_ns();
+			if (now_ns - last_log_ns > 2'000'000'000)
+			{
+				last_log_ns = now_ns;
+				U_LOG_I("ctrl_pred(L): dt=%.2fms prod_age=%.2fms sample_pred=%.2fms lin_v=%d ang_v=%d",
+				        dt * 1000.0f,
+				        (now_ns - newest->production_timestamp) * 1e-6,
+				        (newest->timestamp - newest->production_timestamp) * 1e-6,
+				        bool(res.relation_flags & XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT),
+				        bool(res.relation_flags & XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT));
+			}
 		}
 		return {newest->production_timestamp, res};
 	}

@@ -316,6 +316,8 @@ video_encoder_nvenc::video_encoder_nvenc(
 			throw std::runtime_error("raw codec not supported for nvenc");
 	}
 
+	const bool want_split_encode = (settings.codec == video_codec::h265 or settings.codec == video_codec::av1) and extent.width >= 2048;
+
 	init_params = {
 	        .version = NV_ENC_INITIALIZE_PARAMS_VER,
 	        .encodeGUID = encodeGUID,
@@ -326,12 +328,24 @@ video_encoder_nvenc::video_encoder_nvenc(
 	        .darHeight = extent.height,
 	        .enableEncodeAsync = 0,
 	        .enablePTD = 1,
+	        .splitEncodeMode = uint32_t(want_split_encode ? NV_ENC_SPLIT_TWO_FORCED_MODE : NV_ENC_SPLIT_AUTO_MODE),
 	        .encodeConfig = &config,
 	        .tuningInfo = tuningInfo};
 
 	set_init_params_fps(fps);
 
-	NVENC_CHECK(shared_state->fn.nvEncInitializeEncoder(session_handle, &init_params));
+	auto init_status = shared_state->fn.nvEncInitializeEncoder(session_handle, &init_params);
+	if (init_status != NV_ENC_SUCCESS and want_split_encode)
+	{
+		U_LOG_W("nvenc: splitEncodeMode=2 failed (%d), falling back to AUTO", int(init_status));
+		init_params.splitEncodeMode = NV_ENC_SPLIT_AUTO_MODE;
+		init_status = shared_state->fn.nvEncInitializeEncoder(session_handle, &init_params);
+	}
+	else if (want_split_encode)
+	{
+		U_LOG_I("nvenc: enabled 2-strip split encoding (dual NVENC) for %ux%u", extent.width, extent.height);
+	}
+	NVENC_CHECK(init_status);
 
 	NV_ENC_CREATE_BITSTREAM_BUFFER out_buf_params{
 	        .version = NV_ENC_CREATE_BITSTREAM_BUFFER_VER,

@@ -81,8 +81,14 @@ void wivrn::tracking_control::resolve(XrDuration frame_time, XrDuration latency)
 				step = 3'000'000;
 				break;
 
-			// High frequency polling for those (500 Hz)
+			// High frequency polling for head (500 Hz, full headset prediction)
 			case device_id::HEAD:
+				step = 2'000'000;
+				break;
+
+			// High frequency 500 Hz polling for controllers at unclamped 0..6 ms horizons:
+			// headset OpenXR runtimes clamp/dampen controller prediction past ~15-20 ms,
+			// so request fresh unclamped poses + IMU velocities and extrapolate on the server.
 			case device_id::LEFT_GRIP:
 			case device_id::LEFT_AIM:
 			case device_id::LEFT_PALM:
@@ -92,7 +98,14 @@ void wivrn::tracking_control::resolve(XrDuration frame_time, XrDuration latency)
 			case device_id::LEFT_PINCH_POSE:
 			case device_id::RIGHT_PINCH_POSE:
 				step = 2'000'000;
-				break;
+				for (int64_t t = 0; t < frame_time; t += step)
+				{
+					res.pattern.push_back({
+					        .device = device_id(device),
+					        .prediction_ns = t,
+					});
+				}
+				continue;
 
 			// Face tracking can't extrapolate
 			case device_id::FACE:
