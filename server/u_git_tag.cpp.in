@@ -28,7 +28,7 @@ uint16_t version(int digit)
 
 extern "C"
 {
-	extern const char u_git_tag[] = "@GIT_DESC@";
+	extern const char u_git_tag[] = "@GIT_BASE_TAG@";
 	extern const uint16_t u_version_major = version(0);
 	extern const uint16_t u_version_minor = version(1);
 	extern const uint16_t u_version_patch = version(2);

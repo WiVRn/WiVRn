@@ -49,5 +49,7 @@ else()
 	set(GIT_TAG false)
 endif()
 
+string(REGEX REPLACE "-.*" "" GIT_BASE_TAG "${GIT_DESC}")
+
 configure_file(${INPUT_FILE} ${OUTPUT_FILE})
 configure_file(${INPUT_FILE_1} ${OUTPUT_FILE_1})
