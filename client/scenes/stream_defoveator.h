@@ -23,6 +23,7 @@
 #include "wivrn_packets.h"
 #include <vulkan/vulkan_raii.hpp>
 #include <openxr/openxr.h>
+#include <glm/glm.hpp>
 
 class stream_defoveator
 {
@@ -47,6 +48,31 @@ class stream_defoveator
 	};
 	pipeline_t pipeline_rgb[view_count];
 	pipeline_t pipeline_a[view_count];
+
+	// Rotation warp: per-view uniform buffer (binding 1) holding the
+	// output->capture quaternion, FOV tangents, warp enable flag, and the
+	// full-res <-> encoded pixel mapping LUTs. One range per view, so the
+	// shader needs no view index. The LUTs are vec4[64] on both sides so the
+	// std140 16-byte array stride is unambiguous (a bare float[256] would
+	// pack at stride 4 in C++ but 16 in GLSL). Entry k of a 256-entry LUT is
+	// component (k >> 2) of element (k & 3)... i.e. lut[k >> 2][k & 3].
+	static constexpr uint32_t warp_lut_entries = 256;
+	static constexpr uint32_t warp_lut_vec4s = warp_lut_entries / 4;
+	struct warp_ubo
+	{
+		glm::vec4 rotation; // xyz = imaginary part, w = real part (q_rel)
+		glm::vec2 tan_min;  // tangent-space FOV minimum (left, down)
+		glm::vec2 tan_max;  // tangent-space FOV maximum (right, up)
+		uint32_t warp;      // 0 or 1: enable warp for this draw
+		glm::vec4 full_to_encoded_x[warp_lut_vec4s];
+		glm::vec4 full_to_encoded_y[warp_lut_vec4s];
+		glm::vec4 encoded_to_full_x[warp_lut_vec4s];
+		glm::vec4 encoded_to_full_y[warp_lut_vec4s];
+	};
+	// sizeof is 16-byte aligned (4144); use it as the per-view stride
+	static constexpr uint32_t warp_ubo_per_view = sizeof(warp_ubo);
+	buffer_allocation warp_ubo_buffer = nullptr;
+	vk::DescriptorBufferInfo warp_ubo_descriptor[view_count];
 
 	// Destination images
 	std::vector<vk::Image> output_images;
@@ -86,10 +112,15 @@ public:
 	void defoveate(
 	        vk::raii::CommandBuffer & command_buffer,
 	        const std::array<wivrn::to_headset::foveation_parameter, 2> & foveation,
+	        const std::array<XrExtent2Di, 2> & output_extents,
 	        const std::array<input, 2> & inputs,
 	        std::array<float, 4> scale,
 	        std::array<float, 4> bias,
-	        int destination);
+	        int destination,
+	        bool warp_enabled,
+	        std::array<glm::quat, 2> warp_rotation,
+	        std::array<std::array<float, 2>, 2> warp_tan_fov_min,
+	        std::array<std::array<float, 2>, 2> warp_tan_fov_max);
 
 	static XrExtent2Di defoveated_size(const wivrn::to_headset::foveation_parameter &);
 };

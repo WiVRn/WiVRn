@@ -209,6 +209,11 @@ scenes::stream::stream(std::string server_name, scene & parent_scene) :
 	const auto & view = system.stereo_view();
 	width = view.recommendedImageRectWidth;
 	height = view.recommendedImageRectHeight;
+
+	// Initialize height offset space for rotation warp (matches tracking thread's space)
+	float offset = application::get_config().get_height_offset();
+	applied_height_offset = offset;
+	height_offset_space = session.create_reference_space(XR_REFERENCE_SPACE_TYPE_STAGE, {{0, 0, 0, 1}, {0, -offset, 0}});
 }
 
 static from_headset::visibility_mask_changed::masks get_visibility_mask(xr::instance & inst, xr::session & session, int view)
@@ -928,6 +933,63 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		max_height = std::max(max_height, extents[i].height);
 	}
 
+	// Compute rotation warp parameters: q_rel = q_capture^(-1) * q_current for each eye.
+	// This maps an output(view)-space ray direction to the corresponding capture-space
+	// ray direction, so the fragment shader can sample the encoded image at the rotated
+	// location. Per-eye orientation equals head orientation (IPD is a pure translation),
+	// so a single head locate against height_offset_space suffices.
+	warp_enabled = false;
+	if (max_width > 0 and max_height > 0)
+	{
+		// Update height offset space if config changed
+		if (float offset = application::get_config().get_height_offset(); offset != applied_height_offset)
+		{
+			applied_height_offset = offset;
+			height_offset_space = session.create_reference_space(XR_REFERENCE_SPACE_TYPE_STAGE, {{0, 0, 0, 1}, {0, -offset, 0}});
+		}
+
+		// Query current head orientation at predicted display time relative to
+		// height_offset_space (STAGE with a pure translation, so orientation matches STAGE).
+		auto current_eye_pose = application::locate_controller(
+		        application::space(xr::spaces::view),
+		        height_offset_space,
+		        frame_state.predictedDisplayTime);
+
+		if (current_eye_pose)
+		{
+			auto [current_position, current_orientation] = *current_eye_pose;
+
+			for (size_t i = 0; i < view_count; ++i)
+			{
+				auto & blit_handle = current_blit_handles[i];
+				if (!blit_handle)
+					continue;
+
+				// Capture orientation from server (in height_offset_space)
+				const auto & capture_pose = blit_handle->view_info.pose[i];
+				glm::quat capture_quat{capture_pose.orientation.w, capture_pose.orientation.x,
+				                       capture_pose.orientation.y, capture_pose.orientation.z};
+
+				// q_rel = q_capture^(-1) * q_current (inverse of a unit quat is its conjugate)
+				glm::quat q_rel = glm::conjugate(capture_quat) * current_orientation;
+
+				// Compute FOV tangents for unproject/reproject
+				const auto & fov_data = blit_handle->view_info.fov[i];
+				float tan_left = std::tan(fov_data.angle_left);
+				float tan_right = std::tan(fov_data.angle_right);
+				float tan_down = std::tan(fov_data.angle_down);
+				float tan_up = std::tan(fov_data.angle_up);
+
+				current_warp_params[i] = {
+				        .rotation = q_rel,
+				        .tan_fov_min = {tan_left, tan_down},
+				        .tan_fov_max = {tan_right, tan_up},
+				};
+			}
+			warp_enabled = true;
+		}
+	}
+
 	if (max_width > 0 and max_height > 0)
 		ensure_swapchain(foveation_center.is_cropped(fov, valid_fov), max_width, max_height);
 
@@ -1097,12 +1159,28 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		const float scale = std::lerp(1, constants::stream::dimming_scale, x);
 		const float bias = std::lerp(0, constants::stream::dimming_bias, x);
 
+		// Rotation warp parameters computed above (q_rel per view + FOV tangents)
+		std::array<glm::quat, view_count> warp_rotation;
+		std::array<std::array<float, 2>, view_count> warp_tan_min;
+		std::array<std::array<float, 2>, view_count> warp_tan_max;
+		for (size_t i = 0; i < view_count; ++i)
+		{
+			warp_rotation[i] = current_warp_params[i].rotation;
+			warp_tan_min[i] = {current_warp_params[i].tan_fov_min.x, current_warp_params[i].tan_fov_min.y};
+			warp_tan_max[i] = {current_warp_params[i].tan_fov_max.x, current_warp_params[i].tan_fov_max.y};
+		}
+
 		defoveator->defoveate(command_buffer,
 		                      foveation,
+		                      extents,
 		                      images,
 		                      {scale, scale, scale, 1.},
 		                      {bias, bias, bias, 0.},
-		                      image_index);
+		                      image_index,
+		                      warp_enabled,
+		                      warp_rotation,
+		                      warp_tan_min,
+		                      warp_tan_max);
 
 #if WIVRN_USE_V4L2
 		// the blit handles keep CAPTURE buffers alive until this cmd buffer's fence has completed
