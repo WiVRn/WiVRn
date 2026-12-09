@@ -31,9 +31,9 @@
 #include "os/os_time.h"
 #include "util/u_debug.h"
 
-DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 0.5f)
-DEBUG_GET_ONCE_FLOAT_OPTION(pacer_percentile, "WIVRN_PACER_PERCENTILE", 80.0f)
-DEBUG_GET_ONCE_FLOAT_OPTION(pacer_max_ms, "WIVRN_PACER_MAX_MS", 12.0f)
+DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 1.0f)
+DEBUG_GET_ONCE_FLOAT_OPTION(pacer_percentile, "WIVRN_PACER_PERCENTILE", 95.0f)
+DEBUG_GET_ONCE_FLOAT_OPTION(pacer_max_ms, "WIVRN_PACER_MAX_MS", 14.5f)
 
 namespace wivrn
 {
@@ -62,7 +62,7 @@ static size_t get_pacer_window()
 		if (v >= 30 && v <= 5000)
 			return size_t(v);
 	}
-	return 240; // ~2 seconds at 120 Hz instead of 5000 frames (42 seconds)
+	return 120; // ~1 second sliding window at 120 Hz for fast closed-loop adaptation
 }
 
 pacer::pacer(uint64_t frame_duration) :
@@ -82,7 +82,7 @@ pacer::pacer(uint64_t frame_duration) :
         },
         percentile(std::clamp(debug_get_float_option_pacer_percentile(), 50.0f, 99.5f)),
         max_safe_ms(std::clamp(debug_get_float_option_pacer_max_ms(), 4.0f, 50.0f)),
-        wake_margin_ns(bypass_pacer ? 1'000'000 : 1'500'000),
+        wake_margin_ns(1'000'000),
         frame_times(get_pacer_window()),
         frame_times_compute(frame_times),
         worker([this](std::stop_token t) {
@@ -112,12 +112,17 @@ pacer::pacer(uint64_t frame_duration) :
 		        std::ranges::nth_element(samples, it);
 
 		        int64_t computed = *it + int64_t(client_margin_ms.val * U_TIME_1MS_IN_NS);
-		        safe_present_to_decoded_ns = std::min(computed, int64_t(max_safe_ms * U_TIME_1MS_IN_NS));
+		        int64_t target = std::clamp(computed, int64_t(7.5 * U_TIME_1MS_IN_NS), int64_t(max_safe_ms * U_TIME_1MS_IN_NS));
+		        // Asymmetric smoothing: rise fast on decode spikes to prevent VSync misses,
+		        // decay smoothly when pipeline speeds up to avoid phase oscillation.
+		        double alpha = (target > safe_present_to_decoded_ns) ? 0.40 : 0.12;
+		        safe_present_to_decoded_ns = safe_present_to_decoded_ns > 0
+		                ? int64_t(std::lerp(double(safe_present_to_decoded_ns), double(target), alpha))
+		                : target;
 	        }
         })
 {
-	if (bypass_pacer)
-		safe_present_to_decoded_ns = int64_t(fixed_pipeline_ms.val * U_TIME_1MS_IN_NS);
+	safe_present_to_decoded_ns = int64_t(fixed_pipeline_ms.val * U_TIME_1MS_IN_NS);
 	u_var_add_root(this, "Pacer", false);
 	u_var_add_bool(this, &bypass_pacer, "Bypass adaptive pacer");
 	u_var_add_draggable_f32(this, &fixed_pipeline_ms, "Fixed pipeline time (ms)");
@@ -198,31 +203,23 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 	}
 	times.decoded = std::max(times.decoded, offset.from_headset(feedback.received_from_decoder));
 
-	const bool was_jit_waited = feedback.received_from_decoder and
-	        feedback.blitted > feedback.received_from_decoder and
-	        (feedback.blitted - feedback.received_from_decoder) < 400'000;
-
 	if (feedback.stream_index == 0)
 	{
-		if (feedback.frame_index % 60 == 0)
+		if (feedback.frame_index % 30 == 0)
 		{
 			std::unique_lock lock(compute_mutex);
 			std::swap(frame_times, frame_times_compute);
 			compute_cv.notify_all();
 		}
-		// Anchor phase to hardware VSync wake time (avoid phase-walk when client
-		// JIT-waits on frames_cv for a slightly late frame).
-		XrTime anchor_ns = (was_jit_waited and feedback.displayed)
-		        ? (offset.from_headset(feedback.displayed) - mean_render_to_display_ns)
-		        : offset.from_headset(feedback.blitted);
-		auto d = (frame_duration_ns / 2 + anchor_ns - last_ns) % frame_duration_ns;
+		// adjust phase smoothly to avoid frame-boundary jitter
+		auto d = (frame_duration_ns / 2 + offset.from_headset(feedback.blitted) - last_ns) % frame_duration_ns;
 		if (d < 0)
 			d += frame_duration_ns;
 		d -= frame_duration_ns / 2;
 		last_ns += d / 32;
 	}
 
-	if (not was_jit_waited and feedback.displayed and feedback.displayed > feedback.blitted and feedback.displayed < feedback.blitted + 100'000'000)
+	if (feedback.displayed and feedback.displayed > feedback.blitted and feedback.displayed < feedback.blitted + 100'000'000)
 		mean_render_to_display_ns = std::lerp(mean_render_to_display_ns, feedback.displayed - feedback.blitted, 0.1);
 }
 void pacer::mark_timing_point(

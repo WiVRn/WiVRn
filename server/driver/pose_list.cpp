@@ -296,18 +296,45 @@ std::pair<XrTime, xrt_space_relation> pose_list::get_at(XrTime at_timestamp_ns)
 
 		XrTime target_ts = std::min(at_timestamp_ns, max_prod + (wivrn::max_extrapolation_ns * 11) / 10);
 
-		// Prefer the freshest samples (within 10 ms of max_prod) so we never mix stale predictions with fresh IMU data
-		const XrTime fresh_cutoff = max_prod - 10'000'000;
+		// Strictly use the freshest IMU burst (within 2.5 ms of max_prod) and prefer
+		// higher production_timestamp first so 6-10 ms stale predictions targeting the
+		// same display timestamp never override fresh 500 Hz controller IMU samples.
+		const XrTime fresh_cutoff = max_prod - 2'500'000;
 		for (const auto & s: raw_samples)
 		{
 			if (not s.valid or s.production_timestamp < fresh_cutoff)
 				continue;
-			if (not newest or std::abs(s.timestamp - target_ts) < std::abs(newest->timestamp - target_ts))
+
+			if (not newest)
+			{
 				newest = &s;
-			if (s.timestamp <= target_ts and (not before or s.timestamp > before->timestamp))
-				before = &s;
-			if (s.timestamp >= target_ts and (not after or s.timestamp < after->timestamp))
-				after = &s;
+			}
+			else if (s.production_timestamp > newest->production_timestamp + 200'000)
+			{
+				// Strictly fresher IMU packet always wins if within reasonable projection range
+				if (std::abs(s.timestamp - target_ts) <= 15'000'000)
+					newest = &s;
+			}
+			else if (newest->production_timestamp <= s.production_timestamp + 200'000 and
+			         std::abs(s.timestamp - target_ts) < std::abs(newest->timestamp - target_ts))
+			{
+				newest = &s;
+			}
+
+			if (s.timestamp <= target_ts)
+			{
+				if (not before or
+				    s.production_timestamp > before->production_timestamp + 200'000 or
+				    (before->production_timestamp <= s.production_timestamp + 200'000 and s.timestamp > before->timestamp))
+					before = &s;
+			}
+			if (s.timestamp >= target_ts)
+			{
+				if (not after or
+				    s.production_timestamp > after->production_timestamp + 200'000 or
+				    (after->production_timestamp <= s.production_timestamp + 200'000 and s.timestamp < after->timestamp))
+					after = &s;
+			}
 		}
 
 		if (not newest)
@@ -317,7 +344,10 @@ std::pair<XrTime, xrt_space_relation> pose_list::get_at(XrTime at_timestamp_ns)
 			return {0, {}};
 
 		xrt_space_relation res{};
-		if (before and after and before != after and (after->timestamp - before->timestamp) > 0 and (after->timestamp - before->timestamp) <= 12'000'000)
+		if (before and after and before != after and
+		    std::abs(before->production_timestamp - after->production_timestamp) <= 2'500'000 and
+		    (after->timestamp - before->timestamp) > 0 and (after->timestamp - before->timestamp) <= 10'000'000 and
+		    std::max(before->production_timestamp, after->production_timestamp) >= newest->production_timestamp - 200'000)
 		{
 			float t = float(target_ts - before->timestamp) / float(after->timestamp - before->timestamp);
 			res = interpolate(before->relation, after->relation, std::clamp(t, 0.0f, 1.0f));

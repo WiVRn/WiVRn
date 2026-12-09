@@ -641,7 +641,6 @@ void scenes::stream::push_blit_handle(shard_accumulator * decoder, std::shared_p
 			spdlog::info("Stream scene ready at t={}", instance.now());
 		}
 	}
-	frames_cv.notify_one();
 
 	if (handle and not handle->feedback.blitted)
 	{
@@ -695,34 +694,9 @@ std::array<std::shared_ptr<shard_accumulator::blit_handle>, 3> scenes::stream::c
 		}
 	};
 
-	auto max_frame_idx = [](const inplace_vector<shard_accumulator::blit_handle *, decoder_count> & frames) {
-		uint64_t m = 0;
-		for (auto * f: frames)
-			if (f and f->feedback.frame_index > m)
-				m = f->feedback.frame_index;
-		return m;
-	};
-
 	inplace_vector<shard_accumulator::blit_handle *, decoder_count> common_frames;
 	bool alpha = false;
 	collect_common(common_frames, alpha);
-
-	// Just-in-time catch window in low-latency mode: if no frame newer than
-	// last_blitted_frame_index is ready right after xrWaitFrame(), wait up to
-	// 2.5 ms (notified immediately by push_blit_handle() on decode completion).
-	// With 1-tap Defoveate (~0.78 ms GPU), 2.5 ms leaves >4.5 ms margin before
-	// VSync (VsyncDelay stays 0) while catching decode jitter bumps on the same VSync.
-	if (low_latency and last_blitted_frame_index > 0 and max_frame_idx(common_frames) <= last_blitted_frame_index)
-	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(2500);
-		frames_cv.wait_until(lock, deadline, [&]() {
-			if (state_ == state::shutdown or state_ == state::stalled)
-				return true;
-			collect_common(common_frames, alpha);
-			return max_frame_idx(common_frames) > last_blitted_frame_index;
-		});
-		collect_common(common_frames, alpha);
-	}
 
 	std::array<std::shared_ptr<shard_accumulator::blit_handle>, decoder_count> result;
 	if (not common_frames.empty())
@@ -743,7 +717,6 @@ std::array<std::shared_ptr<shard_accumulator::blit_handle>, 3> scenes::stream::c
 
 		assert(*picked);
 		auto frame_index = (*picked)->feedback.frame_index;
-		last_blitted_frame_index = frame_index;
 		for (auto [i, decoder]: utils::enumerate(decoders))
 		{
 			if (alpha or i < view_count)
@@ -1378,7 +1351,6 @@ void scenes::stream::setup(const to_headset::video_stream_description & descript
 		return;
 	spdlog::info("Creating decoders, size {}x{}", description.width, description.height);
 	video_stream_description = description;
-	last_blitted_frame_index = 0;
 
 	for (const auto & [stream_index, item]: utils::enumerate(decoders))
 	{

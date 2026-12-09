@@ -141,7 +141,9 @@ decoder::decoder(
 		AMediaFormat_setInt32(format.get(), "low-latency", 1);
 		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_WIDTH, width);
 		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_HEIGHT, height);
-		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_OPERATING_RATE, std::ceil(description.frame_rate));
+		// Request max operating rate (1000 fps) so Qualcomm Venus VDEC stays at peak OPP
+		// clock rather than scaling down to power-saving clocks between 120 Hz frames.
+		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_OPERATING_RATE, std::max<int32_t>(1000, std::ceil(description.frame_rate)));
 		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_PRIORITY, 0);
 
 		media_codec.reset(AMediaCodec_createDecoderByType(mime(description.codec[stream_index])));
