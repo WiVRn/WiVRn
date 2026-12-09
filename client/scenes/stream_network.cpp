@@ -76,7 +76,8 @@ void scenes::stream::operator()(to_headset::video_stream_data_shard && shard)
 		// We don't know (yet?) about this stream, ignore packet
 		return;
 	}
-	decoders[idx].decoder->push_shard(std::move(shard));
+	if (decoders[idx].decoder)
+		decoders[idx].decoder->push_shard(std::move(shard));
 }
 
 void scenes::stream::operator()(to_headset::feature_control && control)

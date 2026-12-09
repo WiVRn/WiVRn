@@ -25,6 +25,7 @@
 #include "vk/shader.h"
 #include "vk/specialization_constants.h"
 #include <array>
+#include <numeric>
 #include <glm/glm.hpp>
 #include <glm/gtx/quaternion.hpp>
 #include <vk_mem_alloc.h>
@@ -45,6 +46,7 @@ struct vert_pc
 	glm::ivec4 a_rect;
 	std::array<float, 4> scale;
 	std::array<float, 4> bias;
+	glm::vec2 rgb_u_bounds;
 };
 
 void stream_defoveator::ensure_vertices(size_t num_vertices)
@@ -402,6 +404,14 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		        },
 		};
 
+		const float eye_encoded_w = float(std::accumulate(foveation[view].x.begin(), foveation[view].x.end(), 0u));
+		const bool is_sbs = input.rect_rgb.extent.width > 0 and eye_encoded_w > 0.0f and float(input.rect_rgb.extent.width) >= 1.5f * eye_encoded_w;
+		const float inv_w = input.rect_rgb.extent.width > 0 ? (1.0f / float(input.rect_rgb.extent.width)) : 0.0f;
+		const glm::vec2 u_bounds = is_sbs
+		        ? glm::vec2{(float(input.rect_rgb.offset.x) + 0.5f) * inv_w,
+		                    (float(input.rect_rgb.offset.x) + eye_encoded_w - 0.5f) * inv_w}
+		        : glm::vec2{0.0f, 1.0f};
+
 		vert_pc pc{
 		        .rgb_rect = glm::ivec4(input.rect_rgb.offset.x,
 		                               input.rect_rgb.offset.y,
@@ -413,6 +423,7 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		                             input.rect_a.extent.height),
 		        .scale = scale,
 		        .bias = bias,
+		        .rgb_u_bounds = u_bounds,
 		};
 
 		device.updateDescriptorSets(descriptor_writes, {});

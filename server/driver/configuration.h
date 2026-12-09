@@ -62,6 +62,7 @@ struct configuration
 	bool hid_forwarding = false;
 	bool tcp_only = false;
 	bool disable_foveation = false;
+	bool single_stream_sbs = false;
 	bool pacer_bypass = false;
 	float pacer_fixed_ms = 8.5f;
 	bool raw_tracking = false;

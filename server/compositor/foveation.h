@@ -40,6 +40,7 @@ class foveation
 
 	const vk::Extent3D foveated_size; // per eye
 	const bool disable_foveation;
+	const bool sbs_mode;
 	std::array<XrVector2f, 2> foveation_angles = {};
 	std::array<to_headset::foveation_parameter, 2> params;
 
@@ -72,7 +73,7 @@ class foveation
 	        std::array<xrt_fov, 2> src_fov);
 
 public:
-	foveation(wivrn::vk_bundle &, vk::Extent3D foveated_size);
+	foveation(wivrn::vk_bundle &, vk::Extent3D foveated_size, bool sbs_mode = false);
 
 	void update_foveation(const from_headset::foveation &);
 

@@ -75,6 +75,7 @@ private:
 
 	// for frames inside accumulator images
 	std::mutex frames_mutex;
+	bool sbs_mode = false;
 	std::array<std::shared_ptr<wivrn::shard_accumulator::blit_handle>, decoder_count> common_frame(XrTime display_time);
 
 	std::unique_ptr<wivrn_session> network_session;

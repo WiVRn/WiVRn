@@ -215,6 +215,9 @@ configuration::configuration()
 		if (auto it = json.find("disable-foveation"); it != json.end())
 			disable_foveation = *it;
 
+		if (auto it = json.find("single-stream-sbs"); it != json.end())
+			single_stream_sbs = *it;
+
 		if (auto it = json.find("pacer-bypass"); it != json.end())
 			pacer_bypass = *it;
 

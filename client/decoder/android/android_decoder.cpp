@@ -113,7 +113,8 @@ decoder::decoder(
 {
 	spdlog::info("hbm_mutex.native_handle() = {}", (void *)hbm_mutex.native_handle());
 
-	auto width = description.width;
+	const bool sbs_mode = description.codec[0] != wivrn::video_codec::raw and description.codec[1] == wivrn::video_codec::raw;
+	auto width = (stream_index == 2 and sbs_mode) ? description.width / 2 : description.width;
 	auto height = description.height / (stream_index == 2 ? 2 : 1);
 
 	AImageReader * ir;

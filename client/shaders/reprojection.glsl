@@ -24,6 +24,7 @@ layout(push_constant) uniform pc
 	ivec4 a_rect;
 	vec4 scale;
 	vec4 bias;
+	vec2 rgb_u_bounds;
 };
 
 #ifdef VERT_SHADER
@@ -38,6 +39,7 @@ void main()
 	gl_Position = vec4(vPosition, 0.0, 1.0);
 	vec2 uv = vUV;
 	outUV.xy = (uv + rgb_rect.xy) / rgb_rect.zw;
+	outUV.x = clamp(outUV.x, rgb_u_bounds.x, rgb_u_bounds.y);
 	outUV.zw = (uv + a_rect.xy) / a_rect.zw;
 }
 #endif

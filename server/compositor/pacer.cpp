@@ -30,9 +30,10 @@
 
 #include "os/os_time.h"
 #include "util/u_debug.h"
+#include "util/u_logging.h"
 
-DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 1.0f)
-DEBUG_GET_ONCE_FLOAT_OPTION(pacer_percentile, "WIVRN_PACER_PERCENTILE", 95.0f)
+DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 0.5f)
+DEBUG_GET_ONCE_FLOAT_OPTION(pacer_percentile, "WIVRN_PACER_PERCENTILE", 90.0f)
 DEBUG_GET_ONCE_FLOAT_OPTION(pacer_max_ms, "WIVRN_PACER_MAX_MS", 14.5f)
 
 namespace wivrn
@@ -82,7 +83,7 @@ pacer::pacer(uint64_t frame_duration) :
         },
         percentile(std::clamp(debug_get_float_option_pacer_percentile(), 50.0f, 99.5f)),
         max_safe_ms(std::clamp(debug_get_float_option_pacer_max_ms(), 4.0f, 50.0f)),
-        wake_margin_ns(1'000'000),
+        wake_margin_ns(0),
         frame_times(get_pacer_window()),
         frame_times_compute(frame_times),
         worker([this](std::stop_token t) {
@@ -205,6 +206,16 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 
 	if (feedback.stream_index == 0)
 	{
+		if (feedback.frame_index % 120 == 0)
+		{
+			U_LOG_I("pacer: safe=%.2fms dec=%.2fms blit=%.2fms disp=%.2fms r2d=%.2fms w2p=%.2fms",
+			        safe_present_to_decoded_ns * 1e-6,
+			        (times.decoded - times.present) * 1e-6,
+			        (offset.from_headset(feedback.blitted) - times.present) * 1e-6,
+			        feedback.displayed ? (offset.from_headset(feedback.displayed) - times.present) * 1e-6 : 0.0,
+			        mean_render_to_display_ns * 1e-6,
+			        mean_wake_up_to_present_ns * 1e-6);
+		}
 		if (feedback.frame_index % 30 == 0)
 		{
 			std::unique_lock lock(compute_mutex);

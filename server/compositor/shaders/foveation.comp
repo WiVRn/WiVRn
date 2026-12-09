@@ -41,6 +41,8 @@ layout(set = 0, binding = 1, std430) buffer restrict Config
 	float linear_dx[2];
 	float linear_dy[2];
 	uint linear_mode;
+	uint sbs_mode;
+	uint eye_width;
 } ubo;
 
 layout(set = 0, binding = 2) uniform writeonly restrict image2DArray luma;
@@ -172,14 +174,17 @@ void main()
 	}
 	colour.xyz = rgb_to_ycbcr(from_linear_to_srgb(colour.rgb));
 
-	imageStore(luma, ivec3(ix, iy, iz), vec4(colour.x));
+	uint out_x = (ubo.sbs_mode != 0u) ? (iz * ubo.eye_width + ix) : ix;
+	uint out_layer = (ubo.sbs_mode != 0u) ? 0u : iz;
+
+	imageStore(luma, ivec3(out_x, iy, out_layer), vec4(colour.x));
 
 	vec4 sum = colour + subgroupShuffleDown(colour, 1) + subgroupShuffleDown(colour, 2) + subgroupShuffleDown(colour, 3);
 
 	if ((id % 4)== 0)
 	{
 		// actual chroma
-		imageStore(chroma, ivec3(ix/2, iy/2, iz), vec4(sum.y, sum.z, 0, 0) / 4);
+		imageStore(chroma, ivec3(out_x/2, iy/2, out_layer), vec4(sum.y, sum.z, 0, 0) / 4);
 
 		if (alpha_width > 0)
 		{

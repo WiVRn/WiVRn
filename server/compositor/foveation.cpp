@@ -48,6 +48,8 @@ struct ubo_data
 	float linear_dx[XRT_MAX_VIEWS];
 	float linear_dy[XRT_MAX_VIEWS];
 	uint32_t linear_mode;
+	uint32_t sbs_mode;
+	uint32_t eye_width;
 };
 
 static bool should_disable_foveation()
@@ -367,9 +369,10 @@ void foveation::compute_params()
 	}
 }
 
-foveation::foveation(wivrn::vk_bundle & bundle, vk::Extent3D foveated_size) :
+foveation::foveation(wivrn::vk_bundle & bundle, vk::Extent3D foveated_size, bool sbs_mode) :
         foveated_size(foveated_size),
         disable_foveation(should_disable_foveation()),
+        sbs_mode(sbs_mode),
         gpu_buffer(
                 bundle.device,
                 {
@@ -473,6 +476,8 @@ void foveation::update_ubo(
 
 	ubo_data ubo{};
 	ubo.linear_mode = disable_foveation ? 1u : 0u;
+	ubo.sbs_mode = sbs_mode ? 1u : 0u;
+	ubo.eye_width = foveated_size.width;
 	for (size_t view = 0; view < 2; ++view)
 	{
 		bool flip = false;

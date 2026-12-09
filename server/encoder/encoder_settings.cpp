@@ -80,6 +80,8 @@ void print_encoders(const std::array<wivrn::encoder_settings, 3> & encoders)
 	str << "Encoder configuration:";
 	for (auto & encoder: encoders)
 	{
+		if (encoder.width == 0 or encoder.height == 0)
+			continue;
 		str << "\n\t* " << encoder.encoder_name << " (" << magic_enum::enum_name(encoder.codec) << " " << encoder.bit_depth << "-bit)"
 		    << "\n\t  size: " << encoder.width << "x" << encoder.height
 		    << "\n\t  bitrate: " << int(encoder.bitrate / 100'000) / 10. << "Mbit/s";
@@ -312,16 +314,39 @@ std::array<encoder_settings, 3> get_encoder_settings(wivrn::vk_bundle & bundle, 
 
 	auto width = align(info.stream_eye_width, 64);
 	auto height = align(info.stream_eye_height, 64);
-	// Ensure we don't try to encode too large images (only for left/right, ignore alpha)
-	for (size_t i = 0; i < 2; ++i)
-		check_video_size(res[i].encoder_name, res[i].codec, width, height);
+	const bool sbs_mode = config.single_stream_sbs and res[0].codec != video_codec::raw;
 
-	for (auto [i, dst]: std::ranges::enumerate_view(res))
+	if (sbs_mode)
 	{
-		dst.width = width;
-		dst.height = height;
-		if (i == 2) // alpha channel
-			dst.height /= 2;
+		uint16_t sbs_width = width * 2;
+		uint16_t sbs_height = height;
+		check_video_size(res[0].encoder_name, res[0].codec, sbs_width, sbs_height);
+		// Ensure even 64-aligned eye width after any max_size clamp
+		width = (sbs_width / 2) & ~uint16_t(63);
+		height = sbs_height & ~uint16_t(63);
+
+		res[0].width = width * 2;
+		res[0].height = height;
+		// Sentinel: codec[1] == raw signals single-stream SBS mode to client with zero protocol changes
+		res[1].codec = video_codec::raw;
+		res[1].width = 0;
+		res[1].height = 0;
+		res[2].width = width;
+		res[2].height = height / 2;
+	}
+	else
+	{
+		// Ensure we don't try to encode too large images (only for left/right, ignore alpha)
+		for (size_t i = 0; i < 2; ++i)
+			check_video_size(res[i].encoder_name, res[i].codec, width, height);
+
+		for (auto [i, dst]: std::ranges::enumerate_view(res))
+		{
+			dst.width = width;
+			dst.height = height;
+			if (i == 2) // alpha channel
+				dst.height /= 2;
+		}
 	}
 
 	auto bit_depth = config.bit_depth ? config.bit_depth : info.bit_depth;
@@ -330,6 +355,8 @@ std::array<encoder_settings, 3> get_encoder_settings(wivrn::vk_bundle & bundle, 
 		throw std::runtime_error("invalid bit-depth setting. supported values: 8, 10");
 
 	const bool all_encoders_10bit = std::ranges::all_of(res, [&](const encoder_settings & encoder) {
+		if (encoder.width == 0)
+			return true;
 		auto it = std::ranges::find(info.supported_codecs, encoder.codec, &video_codec_capability::codec);
 		return it != info.supported_codecs.end() and it->supports_10bit;
 	});
@@ -354,8 +381,8 @@ std::array<encoder_settings, 3> get_encoder_settings(wivrn::vk_bundle & bundle, 
 			        vk::ImageUsageFlagBits::eStorage | vk::ImageUsageFlagBits::eTransferSrc);
 			return props.maxArrayLayers >= 3 and
 			       props.maxExtent.depth >= 1 and
-			       props.maxExtent.width >= width and
-			       props.maxExtent.height >= height;
+			       props.maxExtent.width >= res[0].width and
+			       props.maxExtent.height >= res[0].height;
 		}
 		catch (vk::FormatNotSupportedError &)
 		{
