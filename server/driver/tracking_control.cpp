@@ -81,7 +81,7 @@ void wivrn::tracking_control::resolve(XrDuration frame_time, XrDuration latency)
 				step = 3'000'000;
 				break;
 
-			// High frequency polling for those
+			// High frequency polling for those (500 Hz)
 			case device_id::HEAD:
 			case device_id::LEFT_GRIP:
 			case device_id::LEFT_AIM:
@@ -91,7 +91,7 @@ void wivrn::tracking_control::resolve(XrDuration frame_time, XrDuration latency)
 			case device_id::RIGHT_PALM:
 			case device_id::LEFT_PINCH_POSE:
 			case device_id::RIGHT_PINCH_POSE:
-				step = 3'000'000;
+				step = 2'000'000;
 				break;
 
 			// Face tracking can't extrapolate

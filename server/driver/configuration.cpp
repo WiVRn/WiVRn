@@ -212,6 +212,18 @@ configuration::configuration()
 		if (auto it = json.find("tcp-only"); it != json.end())
 			tcp_only = *it;
 
+		if (auto it = json.find("disable-foveation"); it != json.end())
+			disable_foveation = *it;
+
+		if (auto it = json.find("pacer-bypass"); it != json.end())
+			pacer_bypass = *it;
+
+		if (auto it = json.find("pacer-fixed-ms"); it != json.end())
+			pacer_fixed_ms = *it;
+
+		if (auto it = json.find("raw-tracking"); it != json.end())
+			raw_tracking = *it;
+
 		if (auto it = json.find("port"); it != json.end())
 			port = *it;
 

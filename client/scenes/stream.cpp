@@ -253,18 +253,22 @@ std::shared_ptr<scenes::stream> scenes::stream::create(std::unique_ptr<wivrn_ses
 
 		const auto & config = application::get_config();
 
+		uint32_t native_w = 0;
+		uint32_t native_h = 0;
 		{
 			auto view = self->system.stereo_view();
 			view = application::get_hmd_traits().override_view(view);
+			native_w = view.recommendedImageRectWidth;
+			native_h = view.recommendedImageRectHeight;
 
-			info.render_eye_width = view.recommendedImageRectWidth * config.resolution_scale;
-			info.render_eye_height = view.recommendedImageRectHeight * config.resolution_scale;
+			info.render_eye_width = native_w * config.resolution_scale;
+			info.render_eye_height = native_h * config.resolution_scale;
 		}
 
 		{
 			auto scale = config.get_stream_scale();
-			info.stream_eye_width = info.render_eye_width * scale;
-			info.stream_eye_height = info.render_eye_height * scale;
+			info.stream_eye_width = std::min<uint16_t>(info.render_eye_width, uint16_t(native_w * scale));
+			info.stream_eye_height = std::min<uint16_t>(info.render_eye_height, uint16_t(native_h * scale));
 		}
 
 		if (self->instance.has_extension(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME))
@@ -688,16 +692,22 @@ std::array<std::shared_ptr<shard_accumulator::blit_handle>, 3> scenes::stream::c
 	std::array<std::shared_ptr<shard_accumulator::blit_handle>, decoder_count> result;
 	if (not common_frames.empty())
 	{
-		auto min = std::ranges::min_element(common_frames,
-		                                    std::ranges::less{},
-		                                    [display_time](auto frame) {
-			                                    if (not frame)
-				                                    return std::numeric_limits<XrTime>::max();
-			                                    return std::abs(frame->view_info.display_time - display_time);
-		                                    });
+		auto picked = application::get_config().low_latency_display
+		        ? std::ranges::max_element(common_frames,
+		                                   std::ranges::less{},
+		                                   [](auto frame) {
+			                                   return frame ? frame->feedback.frame_index : uint64_t(0);
+		                                   })
+		        : std::ranges::min_element(common_frames,
+		                                   std::ranges::less{},
+		                                   [display_time](auto frame) {
+			                                   if (not frame)
+				                                   return std::numeric_limits<XrTime>::max();
+			                                   return std::abs(frame->view_info.display_time - display_time);
+		                                   });
 
-		assert(*min);
-		auto frame_index = (*min)->feedback.frame_index;
+		assert(*picked);
+		auto frame_index = (*picked)->feedback.frame_index;
 		for (auto [i, decoder]: utils::enumerate(decoders))
 		{
 			if (alpha or i < view_count)
@@ -892,7 +902,10 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	std::array<XrFovf, view_count> fov{};
 	std::array<bool, view_count> valid_fov{};
 	std::array<wivrn::to_headset::foveation_parameter, view_count> foveation;
-	std::array<XrExtent2Di, view_count> extents;
+	std::array<XrExtent2Di, view_count> extents{};
+	const auto native_view = application::get_hmd_traits().override_view(system.stereo_view());
+	const int32_t cap_w = int32_t(native_view.recommendedImageRectWidth);
+	const int32_t cap_h = int32_t(native_view.recommendedImageRectHeight);
 	int32_t max_width = 0;
 	int32_t max_height = 0;
 	for (size_t i = 0; i < view_count; ++i)
@@ -905,6 +918,12 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		valid_fov[i] = true;
 		foveation[i] = blit_handle->view_info.foveation[i];
 		extents[i] = stream_defoveator::defoveated_size(foveation[i]);
+		if (extents[i].width > cap_w || extents[i].height > cap_h)
+		{
+			double s = std::min(double(cap_w) / extents[i].width, double(cap_h) / extents[i].height);
+			extents[i].width = std::max<int32_t>(1, int32_t(std::lround(extents[i].width * s)));
+			extents[i].height = std::max<int32_t>(1, int32_t(std::lround(extents[i].height * s)));
+		}
 		max_width = std::max(max_width, extents[i].width);
 		max_height = std::max(max_height, extents[i].height);
 	}

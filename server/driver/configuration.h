@@ -61,6 +61,10 @@ struct configuration
 	std::optional<float> lh_stick_deadzone;
 	bool hid_forwarding = false;
 	bool tcp_only = false;
+	bool disable_foveation = false;
+	bool pacer_bypass = false;
+	float pacer_fixed_ms = 8.5f;
+	bool raw_tracking = false;
 	int port = wivrn::default_port;
 	std::string hostname = wivrn::hostname();
 	service_publication publication = service_publication::avahi;

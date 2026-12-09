@@ -20,21 +20,50 @@
 #include "pacer.h"
 
 #include "driver/clock_offset.h"
+#include "driver/configuration.h"
 
 #include "util/u_var.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <string_view>
 
 #include "os/os_time.h"
 #include "util/u_debug.h"
 
-DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 1.f)
+DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 0.5f)
+DEBUG_GET_ONCE_FLOAT_OPTION(pacer_percentile, "WIVRN_PACER_PERCENTILE", 80.0f)
+DEBUG_GET_ONCE_FLOAT_OPTION(pacer_max_ms, "WIVRN_PACER_MAX_MS", 12.0f)
 
 namespace wivrn
 {
 
-static const int64_t margin_ns = 3'000'000;
 static const int64_t slop_ns = 500'000;
+
+static bool get_pacer_bypass()
+{
+	if (const char * env = std::getenv("WIVRN_PACER_BYPASS"))
+		return std::string_view(env) != "0" && std::string_view(env) != "false";
+	return configuration().pacer_bypass;
+}
+
+static float get_pacer_fixed_ms()
+{
+	if (const char * env = std::getenv("WIVRN_PACER_FIXED_MS"))
+		return std::strtof(env, nullptr);
+	return configuration().pacer_fixed_ms;
+}
+
+static size_t get_pacer_window()
+{
+	if (const char * env = std::getenv("WIVRN_PACER_WINDOW"))
+	{
+		long v = std::strtol(env, nullptr, 10);
+		if (v >= 30 && v <= 5000)
+			return size_t(v);
+	}
+	return 240; // ~2 seconds at 120 Hz instead of 5000 frames (42 seconds)
+}
 
 pacer::pacer(uint64_t frame_duration) :
         frame_duration_ns(frame_duration),
@@ -44,7 +73,17 @@ pacer::pacer(uint64_t frame_duration) :
                 .min = 0,
                 .max = 20,
         },
-        frame_times(5000),
+        bypass_pacer(get_pacer_bypass()),
+        fixed_pipeline_ms{
+                .val = get_pacer_fixed_ms(),
+                .step = 0.5,
+                .min = 2.0,
+                .max = 30.0,
+        },
+        percentile(std::clamp(debug_get_float_option_pacer_percentile(), 50.0f, 99.5f)),
+        max_safe_ms(std::clamp(debug_get_float_option_pacer_max_ms(), 4.0f, 50.0f)),
+        wake_margin_ns(bypass_pacer ? 1'000'000 : 1'500'000),
+        frame_times(get_pacer_window()),
         frame_times_compute(frame_times),
         worker([this](std::stop_token t) {
 	        std::vector<XrDuration> samples;
@@ -60,17 +99,28 @@ pacer::pacer(uint64_t frame_duration) :
 					        samples.push_back(time.decoded - time.present);
 			        }
 		        }
+		        std::unique_lock lock(mutex);
+		        if (bypass_pacer)
+		        {
+			        safe_present_to_decoded_ns = int64_t(fixed_pipeline_ms.val * U_TIME_1MS_IN_NS);
+			        continue;
+		        }
 		        if (samples.empty())
 			        continue;
-		        auto it = samples.begin() + (samples.size() * 995) / 1000;
+		        size_t idx = std::min(samples.size() - 1, size_t((samples.size() * percentile) / 100.0f));
+		        auto it = samples.begin() + idx;
 		        std::ranges::nth_element(samples, it);
 
-		        std::unique_lock lock(mutex);
-		        safe_present_to_decoded_ns = *it + client_margin_ms.val * U_TIME_1MS_IN_NS;
+		        int64_t computed = *it + int64_t(client_margin_ms.val * U_TIME_1MS_IN_NS);
+		        safe_present_to_decoded_ns = std::min(computed, int64_t(max_safe_ms * U_TIME_1MS_IN_NS));
 	        }
         })
 {
+	if (bypass_pacer)
+		safe_present_to_decoded_ns = int64_t(fixed_pipeline_ms.val * U_TIME_1MS_IN_NS);
 	u_var_add_root(this, "Pacer", false);
+	u_var_add_bool(this, &bypass_pacer, "Bypass adaptive pacer");
+	u_var_add_draggable_f32(this, &fixed_pipeline_ms, "Fixed pipeline time (ms)");
 	u_var_add_draggable_f32(this, &client_margin_ms, "headset margin (ms)");
 }
 
@@ -106,12 +156,16 @@ void pacer::predict(
 
 	int64_t predicted_client_render = last_ns + frame_duration_ns;
 
-	if (now + mean_wake_up_to_present_ns + safe_present_to_decoded_ns > predicted_client_render)
-		predicted_client_render += frame_duration_ns * ((now + mean_wake_up_to_present_ns + safe_present_to_decoded_ns - predicted_client_render) / frame_duration_ns);
+	int64_t effective_safe_ns = bypass_pacer
+	        ? int64_t(fixed_pipeline_ms.val * U_TIME_1MS_IN_NS)
+	        : safe_present_to_decoded_ns;
+
+	if (now + mean_wake_up_to_present_ns + effective_safe_ns > predicted_client_render)
+		predicted_client_render += frame_duration_ns * ((now + mean_wake_up_to_present_ns + effective_safe_ns - predicted_client_render) / frame_duration_ns);
 
 	out_predicted_display_time_ns = predicted_client_render + mean_render_to_display_ns;
-	out_desired_present_time_ns = predicted_client_render - safe_present_to_decoded_ns;
-	out_wake_up_time_ns = out_desired_present_time_ns - mean_wake_up_to_present_ns + margin_ns; // we should be awoken early by the application
+	out_desired_present_time_ns = predicted_client_render - effective_safe_ns;
+	out_wake_up_time_ns = out_desired_present_time_ns - mean_wake_up_to_present_ns + wake_margin_ns; // we should be awoken early by the application
 	last_wake_up_ns = out_wake_up_time_ns;
 
 	last_ns = predicted_client_render;
@@ -146,18 +200,18 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 
 	if (feedback.stream_index == 0)
 	{
-		if (feedback.frame_index % 100 == 0)
+		if (feedback.frame_index % 60 == 0)
 		{
 			std::unique_lock lock(compute_mutex);
 			std::swap(frame_times, frame_times_compute);
 			compute_cv.notify_all();
 		}
-		// adjust phase
+		// adjust phase smoothly to avoid frame-boundary jitter
 		auto d = (frame_duration_ns / 2 + offset.from_headset(feedback.blitted) - last_ns) % frame_duration_ns;
 		if (d < 0)
 			d += frame_duration_ns;
 		d -= frame_duration_ns / 2;
-		last_ns += d / 10;
+		last_ns += d / 32;
 	}
 
 	if (feedback.displayed and feedback.displayed > feedback.blitted and feedback.displayed < feedback.blitted + 100'000'000)

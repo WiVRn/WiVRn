@@ -35,6 +35,12 @@ layout(set = 0, binding = 1, std430) buffer restrict Config
 	// foveation parameters
 	uint x[2*MAX_DIM];
 	uint y[2*MAX_DIM];
+	// linear (zero-foveation) downsample parameters in source pixel coordinates
+	float linear_x0[2];
+	float linear_y0[2];
+	float linear_dx[2];
+	float linear_dy[2];
+	uint linear_mode;
 } ubo;
 
 layout(set = 0, binding = 2) uniform writeonly restrict image2DArray luma;
@@ -103,30 +109,49 @@ void main()
 	uint iy = gl_WorkGroupID.y * gl_WorkGroupSize.y + ARmpRed8x8_y(id);
 	uint ix = gl_WorkGroupID.x * gl_WorkGroupSize.x + ARmpRed8x8_x(id);
 
-	uint ymin = ubo.y[MAX_DIM * iz + iy];
-	uint ymax = ubo.y[MAX_DIM * iz + iy + 1];
-	if (ymin > ymax)
-	{
-		uint tmp = ymin;
-		ymin = ymax;
-		ymax = tmp;
-	}
-
-	uint xmin = ubo.x[MAX_DIM * iz + ix];
-	uint xmax = ubo.x[MAX_DIM * iz + ix + 1];
-
-	uint xstep = (xmax - xmin + MAX_SAMPLES - 1) / MAX_SAMPLES;
-	uint ystep = (ymax - ymin + MAX_SAMPLES - 1) / MAX_SAMPLES;
-
 	vec4 colour = vec4(0);
-	uint count = 0;
-	for (uint y = ymin ; y < ymax; y += ystep) {
-		for (uint x = xmin ; x < xmax; x += xstep) {
-			colour += texelFetch(source[iz], ivec2(x, y), 0);
-			++count;
-		}
+	if (ubo.linear_mode != 0u)
+	{
+		vec2 inv_tex = 1.0 / vec2(textureSize(source[iz], 0));
+		vec2 base = vec2(ubo.linear_x0[iz], ubo.linear_y0[iz]);
+		vec2 step_px = vec2(ubo.linear_dx[iz], ubo.linear_dy[iz]);
+		vec2 center = base + (vec2(ix, iy) + 0.5) * step_px;
+		// 4-tap rotated-grid hardware bilinear supersampled downsample
+		vec2 d1 = step_px * vec2(0.125, 0.375);
+		vec2 d2 = step_px * vec2(0.375, -0.125);
+		colour = 0.25 * (
+			texture(source[iz], (center + d1) * inv_tex) +
+			texture(source[iz], (center - d1) * inv_tex) +
+			texture(source[iz], (center + d2) * inv_tex) +
+			texture(source[iz], (center - d2) * inv_tex)
+		);
 	}
-	colour /= max(count, 1);
+	else
+	{
+		uint ymin = ubo.y[MAX_DIM * iz + iy];
+		uint ymax = ubo.y[MAX_DIM * iz + iy + 1];
+		if (ymin > ymax)
+		{
+			uint tmp = ymin;
+			ymin = ymax;
+			ymax = tmp;
+		}
+
+		uint xmin = ubo.x[MAX_DIM * iz + ix];
+		uint xmax = ubo.x[MAX_DIM * iz + ix + 1];
+
+		uint xstep = max(1u, (xmax - xmin + MAX_SAMPLES - 1) / MAX_SAMPLES);
+		uint ystep = max(1u, (ymax - ymin + MAX_SAMPLES - 1) / MAX_SAMPLES);
+
+		uint count = 0;
+		for (uint y = ymin ; y < ymax; y += ystep) {
+			for (uint x = xmin ; x < xmax; x += xstep) {
+				colour += texelFetch(source[iz], ivec2(x, y), 0);
+				++count;
+			}
+		}
+		colour /= max(count, 1);
+	}
 	colour.xyz = rgb_to_ycbcr(from_linear_to_srgb(colour.rgb));
 
 	imageStore(luma, ivec3(ix, iy, iz), vec4(colour.x));

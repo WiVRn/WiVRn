@@ -136,8 +136,9 @@ decoder::decoder(
 	{
 		AMediaFormat_ptr format(AMediaFormat_new());
 		AMediaFormat_setString(format.get(), AMEDIAFORMAT_KEY_MIME, mime(description.codec[stream_index]));
-		// AMediaFormat_setInt32(format.get(), "vendor.qti-ext-dec-low-latency.enable", 1); // Qualcomm low
-		// latency mode
+		AMediaFormat_setInt32(format.get(), "vendor.qti-ext-dec-low-latency.enable", 1);
+		AMediaFormat_setInt32(format.get(), "vendor.qti-ext-dec-picture-order.enable", 1);
+		AMediaFormat_setInt32(format.get(), "low-latency", 1);
 		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_WIDTH, width);
 		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_HEIGHT, height);
 		AMediaFormat_setInt32(format.get(), AMEDIAFORMAT_KEY_OPERATING_RATE, std::ceil(description.frame_rate));

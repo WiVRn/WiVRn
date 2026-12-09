@@ -42,6 +42,17 @@ class pose_list
 	polynomial_interpolator<3> positions;
 	polynomial_interpolator<4, true> orientations;
 
+	bool raw_tracking = false;
+	struct raw_sample
+	{
+		XrTime production_timestamp = 0;
+		XrTime timestamp = 0;
+		xrt_space_relation relation{};
+		bool valid = false;
+	};
+	std::array<raw_sample, 64> raw_samples{};
+	size_t raw_write_idx = 0;
+
 	struct debug_data
 	{
 		bool in; // true: received data, false: data request

@@ -19,6 +19,7 @@
 
 #include "foveation.h"
 
+#include "driver/configuration.h"
 #include "utils/wivrn_vk_bundle.h"
 #include "vk/specialization_constants.h"
 #include "wivrn_packets.h"
@@ -28,6 +29,7 @@
 
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <ranges>
 #include <vulkan/vulkan_raii.hpp>
 #include <vulkan/vulkan_structs.hpp>
@@ -41,7 +43,19 @@ struct ubo_data
 {
 	uint32_t x[XRT_MAX_VIEWS * RENDER_FOVEATION_BUFFER_DIMENSIONS];
 	uint32_t y[XRT_MAX_VIEWS * RENDER_FOVEATION_BUFFER_DIMENSIONS];
+	float linear_x0[XRT_MAX_VIEWS];
+	float linear_y0[XRT_MAX_VIEWS];
+	float linear_dx[XRT_MAX_VIEWS];
+	float linear_dy[XRT_MAX_VIEWS];
+	uint32_t linear_mode;
 };
+
+static bool should_disable_foveation()
+{
+	if (const char * env = std::getenv("WIVRN_DISABLE_FOVEATION"))
+		return std::string_view(env) != "0" && std::string_view(env) != "false";
+	return wivrn::configuration().disable_foveation;
+}
 
 vk::raii::Sampler make_sampler(wivrn::vk_bundle & vk)
 {
@@ -319,6 +333,16 @@ namespace wivrn
 
 void foveation::compute_params()
 {
+	if (disable_foveation)
+	{
+		for (size_t i = 0; i < 2; ++i)
+		{
+			params[i].x = {uint16_t(foveated_size.width)};
+			params[i].y = {uint16_t(foveated_size.height)};
+		}
+		return;
+	}
+
 	for (size_t i = 0; i < 2; ++i)
 	{
 		const auto & fov = last.fovs[i];
@@ -345,6 +369,7 @@ void foveation::compute_params()
 
 foveation::foveation(wivrn::vk_bundle & bundle, vk::Extent3D foveated_size) :
         foveated_size(foveated_size),
+        disable_foveation(should_disable_foveation()),
         gpu_buffer(
                 bundle.device,
                 {
@@ -446,7 +471,8 @@ void foveation::update_ubo(
 
 	compute_params();
 
-	ubo_data ubo;
+	ubo_data ubo{};
+	ubo.linear_mode = disable_foveation ? 1u : 0u;
 	for (size_t view = 0; view < 2; ++view)
 	{
 		bool flip = false;
@@ -463,12 +489,20 @@ void foveation::update_ubo(
 			offset = src_rect[view].offset.w;
 			extent = src_rect[view].extent.w;
 		}
-		fill_ubo(std::span(ubo.x + view * RENDER_FOVEATION_BUFFER_DIMENSIONS, RENDER_FOVEATION_BUFFER_DIMENSIONS),
-		         params[view].x,
-		         flip,
-		         offset,
-		         extent,
-		         foveated_size.width);
+		if (disable_foveation)
+		{
+			ubo.linear_x0[view] = flip ? float(offset + extent) : float(offset);
+			ubo.linear_dx[view] = (flip ? -float(extent) : float(extent)) / float(foveated_size.width);
+		}
+		else
+		{
+			fill_ubo(std::span(ubo.x + view * RENDER_FOVEATION_BUFFER_DIMENSIONS, RENDER_FOVEATION_BUFFER_DIMENSIONS),
+			         params[view].x,
+			         flip,
+			         offset,
+			         extent,
+			         foveated_size.width);
+		}
 
 		if (src_rect[view].extent.h < 0)
 		{
@@ -482,12 +516,20 @@ void foveation::update_ubo(
 			offset = src_rect[view].offset.h;
 			extent = src_rect[view].extent.h;
 		}
-		fill_ubo(std::span(ubo.y + view * RENDER_FOVEATION_BUFFER_DIMENSIONS, RENDER_FOVEATION_BUFFER_DIMENSIONS),
-		         params[view].y,
-		         flip,
-		         offset,
-		         extent,
-		         foveated_size.height);
+		if (disable_foveation)
+		{
+			ubo.linear_y0[view] = flip ? float(offset + extent) : float(offset);
+			ubo.linear_dy[view] = (flip ? -float(extent) : float(extent)) / float(foveated_size.height);
+		}
+		else
+		{
+			fill_ubo(std::span(ubo.y + view * RENDER_FOVEATION_BUFFER_DIMENSIONS, RENDER_FOVEATION_BUFFER_DIMENSIONS),
+			         params[view].y,
+			         flip,
+			         offset,
+			         extent,
+			         foveated_size.height);
+		}
 	}
 	vmaCopyMemoryToAllocation(vk_allocator::instance(), &ubo, gpu_buffer, 0, sizeof(ubo));
 	std::memcpy(gpu_buffer.data<ubo_data>(), &ubo, sizeof(ubo));

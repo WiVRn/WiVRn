@@ -121,6 +121,7 @@ public:
 	float override_foveation_distance = 3;
 
 	bool high_power_mode = true;
+	bool low_latency_display = true;
 	uint32_t fps_divider = 1;
 
 	bool usb_network = false;

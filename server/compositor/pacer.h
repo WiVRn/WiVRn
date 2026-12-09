@@ -58,6 +58,11 @@ private:
 	int64_t last_wake_up_ns = 0;
 
 	u_var_draggable_f32 client_margin_ms;
+	bool bypass_pacer = false;
+	u_var_draggable_f32 fixed_pipeline_ms;
+	float percentile = 80.0f;
+	float max_safe_ms = 12.0f;
+	int64_t wake_margin_ns = 1'000'000;
 
 	struct frame_time
 	{

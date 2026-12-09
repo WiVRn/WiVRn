@@ -19,6 +19,7 @@
 
 #include "pose_list.h"
 #include "driver/clock_offset.h"
+#include "driver/configuration.h"
 #include "driver/polynomial_interpolator.h"
 #include "math/m_api.h"
 #include "math/m_eigen_interop.hpp"
@@ -28,8 +29,10 @@
 #include "xrt/xrt_defines.h"
 #include <Eigen/Core>
 #include <Eigen/Geometry>
+#include <cstdlib>
 #include <iostream>
 #include <magic_enum.hpp>
+#include <string_view>
 
 using namespace xrt::auxiliary::math;
 
@@ -91,7 +94,14 @@ xrt_space_relation pose_list::extrapolate(const xrt_space_relation & a, const xr
 	return res;
 }
 
-pose_list::pose_list(wivrn::device_id id) : device(id)
+static bool should_use_raw_tracking()
+{
+	if (const char * env = std::getenv("WIVRN_RAW_TRACKING"))
+		return std::string_view(env) != "0" && std::string_view(env) != "false";
+	return configuration().raw_tracking;
+}
+
+pose_list::pose_list(wivrn::device_id id) : raw_tracking(should_use_raw_tracking()), device(id)
 {
 	if (auto dump = std::getenv("WIVRN_DUMP"); dump and dump == std::string_view("list"))
 		std::cerr << "WIVRN_DUMP_" << magic_enum::enum_name(id) << std::endl;
@@ -155,6 +165,8 @@ void pose_list::reset()
 	std::lock_guard lock(mutex);
 	positions.reset();
 	orientations.reset();
+	raw_samples.fill({});
+	raw_write_idx = 0;
 }
 
 void pose_list::add_sample(XrTime production_timestamp, XrTime timestamp, const from_headset::tracking::pose & pose, const clock_offset & offset)
@@ -207,6 +219,40 @@ void pose_list::add_sample(XrTime production_timestamp, XrTime timestamp, const 
 	positions.add_sample(position);
 	orientations.add_sample(orientation);
 
+	if (raw_tracking)
+	{
+		xrt_space_relation rel{};
+		uint64_t rflags = 0;
+		if (pose.flags & from_headset::pose_flags::position_valid)
+		{
+			rflags |= XRT_SPACE_RELATION_POSITION_VALID_BIT | XRT_SPACE_RELATION_POSITION_TRACKED_BIT;
+			rel.pose.position = {pose.pose.position.x, pose.pose.position.y, pose.pose.position.z};
+		}
+		if (pose.flags & from_headset::pose_flags::orientation_valid)
+		{
+			rflags |= XRT_SPACE_RELATION_ORIENTATION_VALID_BIT | XRT_SPACE_RELATION_ORIENTATION_TRACKED_BIT;
+			rel.pose.orientation = {pose.pose.orientation.x, pose.pose.orientation.y, pose.pose.orientation.z, pose.pose.orientation.w};
+		}
+		if (pose.flags & from_headset::pose_flags::linear_velocity_valid)
+		{
+			rflags |= XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT;
+			rel.linear_velocity = {pose.linear_velocity.x, pose.linear_velocity.y, pose.linear_velocity.z};
+		}
+		if (pose.flags & from_headset::pose_flags::angular_velocity_valid)
+		{
+			rflags |= XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT;
+			rel.angular_velocity = {pose.angular_velocity.x, pose.angular_velocity.y, pose.angular_velocity.z};
+		}
+		rel.relation_flags = xrt_space_relation_flags(rflags);
+		raw_samples[raw_write_idx % raw_samples.size()] = raw_sample{
+		        .production_timestamp = production_timestamp,
+		        .timestamp = timestamp,
+		        .relation = rel,
+		        .valid = true,
+		};
+		++raw_write_idx;
+	}
+
 	if (dumper)
 	{
 		debug_data item{
@@ -230,6 +276,70 @@ void pose_list::add_sample(XrTime production_timestamp, XrTime timestamp, const 
 std::pair<XrTime, xrt_space_relation> pose_list::get_at(XrTime at_timestamp_ns)
 {
 	std::lock_guard lock(mutex);
+
+	if (raw_tracking)
+	{
+		const raw_sample * newest = nullptr;
+		const raw_sample * before = nullptr;
+		const raw_sample * after = nullptr;
+		XrTime max_prod = 0;
+
+		for (const auto & s: raw_samples)
+		{
+			if (not s.valid)
+				continue;
+			if (s.production_timestamp > max_prod)
+				max_prod = s.production_timestamp;
+		}
+		if (max_prod == 0)
+			return {0, {}};
+
+		XrTime target_ts = std::min(at_timestamp_ns, max_prod + (wivrn::max_extrapolation_ns * 11) / 10);
+
+		// Prefer the freshest samples (within 10 ms of max_prod) so we never mix stale predictions with fresh IMU data
+		const XrTime fresh_cutoff = max_prod - 10'000'000;
+		for (const auto & s: raw_samples)
+		{
+			if (not s.valid or s.production_timestamp < fresh_cutoff)
+				continue;
+			if (not newest or std::abs(s.timestamp - target_ts) < std::abs(newest->timestamp - target_ts))
+				newest = &s;
+			if (s.timestamp <= target_ts and (not before or s.timestamp > before->timestamp))
+				before = &s;
+			if (s.timestamp >= target_ts and (not after or s.timestamp < after->timestamp))
+				after = &s;
+		}
+
+		if (not newest)
+			return {0, {}};
+
+		if (std::abs(newest->timestamp - target_ts) > 1'000'000'000)
+			return {0, {}};
+
+		xrt_space_relation res{};
+		if (before and after and before != after and (after->timestamp - before->timestamp) > 0 and (after->timestamp - before->timestamp) <= 12'000'000)
+		{
+			float t = float(target_ts - before->timestamp) / float(after->timestamp - before->timestamp);
+			res = interpolate(before->relation, after->relation, std::clamp(t, 0.0f, 1.0f));
+			return {std::max(before->production_timestamp, after->production_timestamp), res};
+		}
+
+		res = newest->relation;
+		float dt = float(target_ts - newest->timestamp) * 1.e-9f;
+		// Clamp single-step projection delta to avoid wild spikes on tiny timestamp gaps
+		dt = std::clamp(dt, -0.05f, 0.05f);
+		if (res.relation_flags & XRT_SPACE_RELATION_LINEAR_VELOCITY_VALID_BIT)
+			res.pose.position = res.pose.position + res.linear_velocity * dt;
+		if (res.relation_flags & XRT_SPACE_RELATION_ANGULAR_VELOCITY_VALID_BIT)
+		{
+			xrt_vec3 dtheta = res.angular_velocity * dt;
+			xrt_quat dq;
+			math_quat_exp_so3(&dtheta, &dq);
+			map_quat(res.pose.orientation) = map_quat(res.pose.orientation) * map_quat(dq);
+			math_quat_normalize(&res.pose.orientation);
+		}
+		return {newest->production_timestamp, res};
+	}
 
 	xrt_space_relation ret{};
 	auto flags = [&](int f) {

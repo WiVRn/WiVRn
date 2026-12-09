@@ -323,8 +323,7 @@ void settings_streaming(const settings_context & ctx)
 	        .ui = ui_kind::slider,
 	        .get_int = [&config] { return int(std::lround((1 - config.get_stream_scale()) * 100)); },
 	        .set_int = [&config](int v) {
-		        if (not config.extended_config)
-			        v = std::clamp(v, 30, 80);
+		        v = std::clamp(v, 0, 80);
 		        config.set_stream_scale(1 - v * 0.01);
 		        config.save(); },
 	        .v_min = 0,
@@ -333,6 +332,16 @@ void settings_streaming(const settings_context & ctx)
 	        .default_int = int(std::lround((1 - default_config.get_stream_scale()) * 100)),
 	        .enabled = [&ctx] { return not ctx.in_game; },
 	        .disabled_tooltip = disconnect_tip,
+	});
+
+	list.push_back({
+	        .id = "##low_latency_display",
+	        .label = "Low-latency frame display",
+	        .description = "Always show the newest decoded frame immediately instead of holding frames for server pacing.",
+	        .ui = ui_kind::toggle,
+	        .get_bool = [&config] { return config.low_latency_display; },
+	        .set_bool = [&config](bool v) { config.low_latency_display = v; config.save(); },
+	        .default_bool = default_config.low_latency_display,
 	});
 
 	auto codec_name = [](std::optional<wivrn::video_codec> codec) -> std::string {

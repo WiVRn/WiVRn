@@ -39,6 +39,7 @@ class foveation
 	std::mutex mutex;
 
 	const vk::Extent3D foveated_size; // per eye
+	const bool disable_foveation;
 	std::array<XrVector2f, 2> foveation_angles = {};
 	std::array<to_headset::foveation_parameter, 2> params;
 
