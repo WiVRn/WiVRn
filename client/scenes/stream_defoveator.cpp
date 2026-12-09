@@ -241,8 +241,13 @@ stream_defoveator::stream_defoveator(
 	// the fragment shader needs no view index. Host-visible + coherent so the
 	// CPU can rewrite it each frame without explicit flushes.
 	{
+		const vk::DeviceSize min_align = std::max<vk::DeviceSize>(
+		        256,
+		        physical_device.getProperties().limits.minUniformBufferOffsetAlignment);
+		warp_ubo_stride = ((sizeof(warp_ubo) + min_align - 1) / min_align) * min_align;
+
 		vk::BufferCreateInfo create_info{
-		        .size = warp_ubo_per_view * view_count,
+		        .size = warp_ubo_stride * view_count,
 		        .usage = vk::BufferUsageFlagBits::eUniformBuffer,
 		        .sharingMode = vk::SharingMode::eExclusive,
 		};
@@ -256,8 +261,8 @@ stream_defoveator::stream_defoveator(
 		for (uint32_t view = 0; view < view_count; ++view)
 			warp_ubo_descriptor[view] = vk::DescriptorBufferInfo{
 			        .buffer = warp_ubo_buffer,
-			        .offset = vk::DeviceSize(view) * warp_ubo_per_view,
-			        .range = warp_ubo_per_view,
+			        .offset = vk::DeviceSize(view) * warp_ubo_stride,
+			        .range = sizeof(warp_ubo),
 			};
 	}
 
@@ -349,6 +354,9 @@ static void build_fov_lut(
         glm::vec4 * full_to_encoded,
         glm::vec4 * encoded_to_full)
 {
+	if (param.empty())
+		return;
+
 	const int n_ratio = (int(param.size()) - 1) / 2;
 	const size_t n_strips = param.size();
 	assert(n_strips % 2 == 1 && n_ratio >= 0);
@@ -377,7 +385,7 @@ static void build_fov_lut(
 			while (strip + 1 < n_strips && f >= full_start[strip + 1])
 				++strip;
 			const float ratio = std::abs(n_ratio - (int)strip) + 1.f;
-			full_to_encoded[k] = glm::vec4(enc_start[strip] + (f - full_start[strip]) / ratio, 0, 0, 0);
+			full_to_encoded[k >> 2][k & 3] = enc_start[strip] + (f - full_start[strip]) / ratio;
 		}
 
 		// encoded -> full-res
@@ -387,7 +395,7 @@ static void build_fov_lut(
 			while (s + 1 < n_strips && e >= enc_start[s + 1])
 				++s;
 			const float ratio = std::abs(n_ratio - (int)s) + 1.f;
-			encoded_to_full[k] = glm::vec4(full_start[s] + (e - enc_start[s]) * ratio, 0, 0, 0);
+			encoded_to_full[k >> 2][k & 3] = full_start[s] + (e - enc_start[s]) * ratio;
 		}
 	}
 }
@@ -467,7 +475,7 @@ void stream_defoveator::defoveate(vk::raii::CommandBuffer & command_buffer,
 		// before this point in stream::render_frame), so rewriting the
 		// host-coherent buffer here cannot race the GPU.
 		{
-			auto * ubo = warp_ubo_buffer.data<warp_ubo>() + view;
+			auto * ubo = reinterpret_cast<warp_ubo *>(warp_ubo_buffer.data<uint8_t>() + view * warp_ubo_stride);
 			if (warp_enabled)
 			{
 				const glm::quat q = warp_rotation[view];

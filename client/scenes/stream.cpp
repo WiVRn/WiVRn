@@ -953,56 +953,62 @@ void scenes::stream::render(const XrFrameState & frame_state)
 			height_offset_space = session.create_reference_space(XR_REFERENCE_SPACE_TYPE_STAGE, {{0, 0, 0, 1}, {0, -offset, 0}});
 		}
 
-		// Query current head orientation at predicted display time relative to
-		// height_offset_space (STAGE with a pure translation, so orientation matches STAGE).
-		auto current_eye_pose = application::locate_controller(
-		        application::space(xr::spaces::view),
-		        height_offset_space,
-		        frame_state.predictedDisplayTime);
-
-		if (current_eye_pose)
+		// Locate per-eye poses at predicted display time relative to height_offset_space
+		// (matches stream_tracking.cpp). Using display_views[i].pose.orientation directly
+		// ensures q_rel and the submitted layer orientation match bit-for-bit.
+		auto [view_state, display_views] = session.locate_views(
+		        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+		        frame_state.predictedDisplayTime,
+		        height_offset_space);
+		const bool display_poses_valid =
+		        (view_state & (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT)) ==
+		        (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT);
+		if (display_poses_valid)
 		{
-			auto [current_position, current_orientation] = *current_eye_pose;
-			// Position is unused: the rotation warp is IPD-invariant and translation
-			// warping is deferred (needs depth).
-			(void)current_position;
-
-			// Per-eye poses at the predicted display time, located against the same
-			// height_offset_space used for the head orientation above. IPD is a pure
-			// translation, so per-eye orientations equal the head orientation; the
-			// positions carry the interpupillary offset. These become the layer pose so
-			// the warped output is world-stable at display time.
-			auto [view_state, display_views] = session.locate_views(
-			        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
-			        frame_state.predictedDisplayTime,
-			        height_offset_space);
-			const bool display_poses_valid =
-			        (view_state & (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT)) ==
-			        (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT);
-			if (display_poses_valid)
-				for (size_t i = 0; i < view_count; ++i)
-					display_pose[i] = display_views[i].pose;
-
+			bool all_views_valid = true;
 			for (size_t i = 0; i < view_count; ++i)
 			{
+				display_pose[i] = display_views[i].pose;
+
 				auto & blit_handle = current_blit_handles[i];
-				if (!blit_handle)
-					continue;
+				if (!blit_handle or
+				    blit_handle->view_info.foveation[i].x.empty() or
+				    blit_handle->view_info.foveation[i].y.empty())
+				{
+					all_views_valid = false;
+					break;
+				}
 
 				// Capture orientation from server (in height_offset_space)
 				const auto & capture_pose = blit_handle->view_info.pose[i];
 				glm::quat capture_quat{capture_pose.orientation.w, capture_pose.orientation.x,
 				                       capture_pose.orientation.y, capture_pose.orientation.z};
+				const auto & disp_ori = display_views[i].pose.orientation;
+				glm::quat display_quat{disp_ori.w, disp_ori.x, disp_ori.y, disp_ori.z};
 
-				// q_rel = q_capture^(-1) * q_current (inverse of a unit quat is its conjugate)
-				glm::quat q_rel = glm::conjugate(capture_quat) * current_orientation;
+				if (glm::dot(capture_quat, capture_quat) <= 0.5f or
+				    glm::dot(display_quat, display_quat) <= 0.5f)
+				{
+					all_views_valid = false;
+					break;
+				}
+				capture_quat = glm::normalize(capture_quat);
+				display_quat = glm::normalize(display_quat);
 
-				// Compute FOV tangents for unproject/reproject
+				// Compute FOV tangents for unproject/reproject; guard against degenerate FOV
 				const auto & fov_data = blit_handle->view_info.fov[i];
 				float tan_left = std::tan(fov_data.angleLeft);
 				float tan_right = std::tan(fov_data.angleRight);
 				float tan_down = std::tan(fov_data.angleDown);
 				float tan_up = std::tan(fov_data.angleUp);
+				if (!(tan_right > tan_left) or !(tan_up > tan_down))
+				{
+					all_views_valid = false;
+					break;
+				}
+
+				// q_rel = q_capture^(-1) * q_display
+				glm::quat q_rel = glm::normalize(glm::conjugate(capture_quat) * display_quat);
 
 				current_warp_params[i] = {
 				        .rotation = q_rel,
@@ -1010,10 +1016,7 @@ void scenes::stream::render(const XrFrameState & frame_state)
 				        .tan_fov_max = {tan_right, tan_up},
 				};
 			}
-			// Only enable the warp when we also have valid per-eye display poses to
-			// submit the layer at; otherwise the warped content would be shown at the
-			// capture pose, which is inconsistent.
-			warp_enabled = display_poses_valid;
+			warp_enabled = all_views_valid;
 		}
 	}
 
@@ -1109,9 +1112,11 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		if (i < view_count)
 		{
 			foveation[i] = blit_handle->view_info.foveation[i];
-			// When the rotation warp is active, submit the layer at the predicted-display
-			// pose (so the warped output is world-stable); otherwise keep the capture pose.
-			pose[i] = warp_enabled ? display_pose[i] : blit_handle->view_info.pose[i];
+			// Rotation-only warp: keep capture position (pixels are not translation-warped)
+			// and update orientation to the predicted display orientation used in q_rel.
+			pose[i] = blit_handle->view_info.pose[i];
+			if (warp_enabled)
+				pose[i].orientation = display_pose[i].orientation;
 			fov[i] = blit_handle->view_info.fov[i];
 			// colour image
 			images[i] = {

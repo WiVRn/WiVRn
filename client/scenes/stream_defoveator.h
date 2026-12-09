@@ -55,7 +55,7 @@ class stream_defoveator
 	// shader needs no view index. The LUTs are vec4[64] on both sides so the
 	// std140 16-byte array stride is unambiguous (a bare float[256] would
 	// pack at stride 4 in C++ but 16 in GLSL). Entry k of a 256-entry LUT is
-	// component (k >> 2) of element (k & 3)... i.e. lut[k >> 2][k & 3].
+	// component (k & 3) of element (k >> 2), i.e. lut[k >> 2][k & 3].
 	static constexpr uint32_t warp_lut_entries = 256;
 	static constexpr uint32_t warp_lut_vec4s = warp_lut_entries / 4;
 	struct warp_ubo
@@ -64,13 +64,16 @@ class stream_defoveator
 		glm::vec2 tan_min;  // tangent-space FOV minimum (left, down)
 		glm::vec2 tan_max;  // tangent-space FOV maximum (right, up)
 		uint32_t warp;      // 0 or 1: enable warp for this draw
+		uint32_t _pad[3]{}; // pad to 48 bytes to match GLSL std140 vec4 array alignment
 		glm::vec4 full_to_encoded_x[warp_lut_vec4s];
 		glm::vec4 full_to_encoded_y[warp_lut_vec4s];
 		glm::vec4 encoded_to_full_x[warp_lut_vec4s];
 		glm::vec4 encoded_to_full_y[warp_lut_vec4s];
 	};
-	// sizeof is 16-byte aligned (4144); use it as the per-view stride
-	static constexpr uint32_t warp_ubo_per_view = sizeof(warp_ubo);
+	static_assert(offsetof(warp_ubo, full_to_encoded_x) == 48);
+	static_assert(sizeof(warp_ubo) == 4144);
+	// Per-view byte stride aligned to max(256, minUniformBufferOffsetAlignment) in ctor
+	vk::DeviceSize warp_ubo_stride = 0;
 	buffer_allocation warp_ubo_buffer;
 	vk::DescriptorBufferInfo warp_ubo_descriptor[view_count];
 

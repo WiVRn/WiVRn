@@ -116,23 +116,32 @@ void main()
 
 	if (warp_params.warp != 0u)
 	{
-		// Unproject the output pixel into a view-space ray (OpenXR: -Z forward)
+		// Unproject the output pixel into a view-space ray (OpenXR: -Z forward, +Y up).
+		// In Vulkan NDC, y=-1 (s.y=0) is framebuffer row 0 = top (+angleUp = tan_max.y),
+		// and y=+1 (s.y=1) is bottom (angleDown = tan_min.y), matching scene.cpp:129 and
+		// foveation.cpp:74.
 		vec2 s = inNDC * 0.5 + 0.5;
-		vec2 t = mix(warp_params.tan_min, warp_params.tan_max, s);
+		vec2 t = vec2(
+		        mix(warp_params.tan_min.x, warp_params.tan_max.x, s.x),
+		        mix(warp_params.tan_max.y, warp_params.tan_min.y, s.y));
 		vec3 d_out = normalize(vec3(t, -1.0));
 
 		// Rotate into capture space: d_src = q_rel * d_out
 		vec3 d_src = q_rotate(warp_params.rotation, d_out);
 
-		// Reproject into source NDC; out-of-FOV directions clamp to the edge
+		// Reproject into source normalized coordinates; out-of-FOV directions clamp to the edge
 		vec2 t_src = d_src.xy / max(-d_src.z, 0.001);
-		vec2 ndc_src = 2.0 * (t_src - warp_params.tan_min) / (warp_params.tan_max - warp_params.tan_min) - 1.0;
-		vec2 s_src = clamp(ndc_src * 0.5 + 0.5, 0.0, 1.0);
+		vec2 s_src = clamp(
+		        vec2(
+		                (t_src.x - warp_params.tan_min.x) / (warp_params.tan_max.x - warp_params.tan_min.x),
+		                (warp_params.tan_max.y - t_src.y) / (warp_params.tan_max.y - warp_params.tan_min.y)),
+		        0.0,
+		        1.0);
 
 		// Full-res -> encoded pixel mapping (per-axis LUT), then atlas UVs
 		vec2 e = vec2(
-		              lut_at(warp_params.full_to_encoded_x, s_src.x),
-		              lut_at(warp_params.full_to_encoded_y, s_src.y));
+		        lut_at(warp_params.full_to_encoded_x, s_src.x),
+		        lut_at(warp_params.full_to_encoded_y, s_src.y));
 		uv_rgb = (e + vec2(rgb_rect.xy)) / vec2(rgb_rect.zw);
 		uv_a = (e + vec2(a_rect.xy)) / vec2(a_rect.zw);
 	}
