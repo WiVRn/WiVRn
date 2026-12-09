@@ -137,7 +137,7 @@ NV_ENC_RC_PARAMS video_encoder_nvenc::get_rc_params(uint64_t bitrate, float fram
 	return {
 	        .rateControlMode = NV_ENC_PARAMS_RC_CBR,
 	        .averageBitRate = static_cast<uint32_t>(bitrate),
-	        .vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * 1.1f),
+	        .vbvBufferSize = static_cast<uint32_t>(bitrate / framerate * 1.2f),
 	        .vbvInitialDelay = static_cast<uint32_t>(bitrate / framerate),
 	        .enableLookahead = 0,
 	        .lowDelayKeyFrameScale = 1,
@@ -201,7 +201,7 @@ video_encoder_nvenc::video_encoder_nvenc(
 
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wdeprecated-declarations"
-	GUID presetGUID = NV_ENC_PRESET_P2_GUID;
+	GUID presetGUID = NV_ENC_PRESET_P1_GUID;
 	check_preset_guid_supported(shared_state, session_handle, encodeGUID, presetGUID);
 
 	NV_ENC_TUNING_INFO tuningInfo = NV_ENC_TUNING_INFO_ULTRA_LOW_LATENCY;
@@ -219,7 +219,9 @@ video_encoder_nvenc::video_encoder_nvenc(
 	config.rcParams = get_rc_params(bitrate, fps);
 	config.rcParams.enableTemporalAQ = 0;
 	config.rcParams.enableAQ = 0;
-	config.rcParams.enableNonRefP = 1;
+	// Disable non-ref P-frames: on low-loss links enableNonRefP=1 causes a 60 Hz
+	// alternating big-ref / small-nonref bitrate & decode wave (8.4 <-> 11.9 ms).
+	config.rcParams.enableNonRefP = 0;
 
 	config.gopLength = NVENC_INFINITE_GOPLENGTH;
 	config.frameIntervalP = 1;
@@ -293,7 +295,9 @@ video_encoder_nvenc::video_encoder_nvenc(
 			config.encodeCodecConfig.hevcConfig.maxNumRefFramesInDPB = 0;
 			config.encodeCodecConfig.hevcConfig.hevcVUIParameters.videoFullRangeFlag = 1;
 			config.encodeCodecConfig.hevcConfig.idrPeriod = NVENC_INFINITE_GOPLENGTH;
-			set_intra_refresh(config.encodeCodecConfig.hevcConfig);
+			// Skip cyclic intra-refresh (adds constant intra-MB encode/decode load on
+			// 50% of frames); default_idr_handler still triggers an instant IDR on loss.
+			(void)set_intra_refresh;
 
 			break;
 		case video_codec::av1:
