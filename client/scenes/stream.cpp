@@ -904,6 +904,11 @@ void scenes::stream::render(const XrFrameState & frame_state)
 	// If no such frame exists, use the latest frame for each decoder
 	current_blit_handles = common_frame(frame_state.predictedDisplayTime);
 	std::array<XrPosef, view_count> pose;
+	// Per-eye poses at the predicted display time, used as the layer pose when the
+	// rotation warp is active (the warp maps output->source using the current head
+	// orientation, so the layer must be placed at that orientation for the result to
+	// be world-stable). Filled by the warp block below; only valid when warp_enabled.
+	std::array<XrPosef, view_count> display_pose{};
 	std::array<XrFovf, view_count> fov{};
 	std::array<bool, view_count> valid_fov{};
 	std::array<wivrn::to_headset::foveation_parameter, view_count> foveation;
@@ -958,6 +963,25 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		if (current_eye_pose)
 		{
 			auto [current_position, current_orientation] = *current_eye_pose;
+			// Position is unused: the rotation warp is IPD-invariant and translation
+			// warping is deferred (needs depth).
+			(void)current_position;
+
+			// Per-eye poses at the predicted display time, located against the same
+			// height_offset_space used for the head orientation above. IPD is a pure
+			// translation, so per-eye orientations equal the head orientation; the
+			// positions carry the interpupillary offset. These become the layer pose so
+			// the warped output is world-stable at display time.
+			auto [view_state, display_views] = session.locate_views(
+			        XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO,
+			        frame_state.predictedDisplayTime,
+			        height_offset_space);
+			const bool display_poses_valid =
+			        (view_state & (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT)) ==
+			        (XR_VIEW_STATE_ORIENTATION_VALID_BIT | XR_VIEW_STATE_POSITION_VALID_BIT);
+			if (display_poses_valid)
+				for (size_t i = 0; i < view_count; ++i)
+					display_pose[i] = display_views[i].pose;
 
 			for (size_t i = 0; i < view_count; ++i)
 			{
@@ -975,10 +999,10 @@ void scenes::stream::render(const XrFrameState & frame_state)
 
 				// Compute FOV tangents for unproject/reproject
 				const auto & fov_data = blit_handle->view_info.fov[i];
-				float tan_left = std::tan(fov_data.angle_left);
-				float tan_right = std::tan(fov_data.angle_right);
-				float tan_down = std::tan(fov_data.angle_down);
-				float tan_up = std::tan(fov_data.angle_up);
+				float tan_left = std::tan(fov_data.angleLeft);
+				float tan_right = std::tan(fov_data.angleRight);
+				float tan_down = std::tan(fov_data.angleDown);
+				float tan_up = std::tan(fov_data.angleUp);
 
 				current_warp_params[i] = {
 				        .rotation = q_rel,
@@ -986,7 +1010,10 @@ void scenes::stream::render(const XrFrameState & frame_state)
 				        .tan_fov_max = {tan_right, tan_up},
 				};
 			}
-			warp_enabled = true;
+			// Only enable the warp when we also have valid per-eye display poses to
+			// submit the layer at; otherwise the warped content would be shown at the
+			// capture pose, which is inconsistent.
+			warp_enabled = display_poses_valid;
 		}
 	}
 
@@ -1082,7 +1109,9 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		if (i < view_count)
 		{
 			foveation[i] = blit_handle->view_info.foveation[i];
-			pose[i] = blit_handle->view_info.pose[i];
+			// When the rotation warp is active, submit the layer at the predicted-display
+			// pose (so the warped output is world-stable); otherwise keep the capture pose.
+			pose[i] = warp_enabled ? display_pose[i] : blit_handle->view_info.pose[i];
 			fov[i] = blit_handle->view_info.fov[i];
 			// colour image
 			images[i] = {

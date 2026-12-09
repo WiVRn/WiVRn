@@ -71,7 +71,7 @@ class stream_defoveator
 	};
 	// sizeof is 16-byte aligned (4144); use it as the per-view stride
 	static constexpr uint32_t warp_ubo_per_view = sizeof(warp_ubo);
-	buffer_allocation warp_ubo_buffer = nullptr;
+	buffer_allocation warp_ubo_buffer;
 	vk::DescriptorBufferInfo warp_ubo_descriptor[view_count];
 
 	// Destination images
