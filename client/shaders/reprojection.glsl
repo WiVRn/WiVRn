@@ -69,29 +69,6 @@ vec4 sRGB_to_linear_rgba(vec4 x)
 	        x.a);
 }
 
-// Lightweight 5-tap AMD FidelityFX CAS in gamma space (zero UBO / dynamic indexing)
-vec3 cas_sharpen(vec2 uv, float sharpness)
-{
-	vec2 texel = 1.0 / vec2(rgb_rect.zw);
-	vec2 uv_min = (vec2(rgb_rect.xy) + 0.5) * texel;
-	vec2 uv_max = (vec2(rgb_rect.xy + rgb_rect.zw) - 0.5) * texel;
-
-	vec3 e = texture(rgb[0], uv).rgb;
-	vec3 b = texture(rgb[0], clamp(uv + vec2(0.0, -texel.y), uv_min, uv_max)).rgb;
-	vec3 d = texture(rgb[0], clamp(uv + vec2(-texel.x, 0.0), uv_min, uv_max)).rgb;
-	vec3 f = texture(rgb[0], clamp(uv + vec2(texel.x, 0.0), uv_min, uv_max)).rgb;
-	vec3 h = texture(rgb[0], clamp(uv + vec2(0.0, texel.y), uv_min, uv_max)).rgb;
-
-	vec3 mn = min(min(b, d), min(f, min(h, e)));
-	vec3 mx = max(max(b, d), max(f, max(h, e)));
-
-	vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
-	float peak = -1.0 / mix(8.0, 5.0, sharpness);
-	vec3 w = amp * peak;
-
-	return clamp(((b + d + f + h) * w + e) / (1.0 + 4.0 * w), 0.0, 1.0);
-}
-
 void main()
 {
 	if (alpha == 1)
@@ -104,10 +81,7 @@ void main()
 		outColor = vec4(texture(rgb[0], inUV.xy).rgb, texture(rgb[1], a).r);
 	}
 	else
-	{
-		const float cas_sharpness = 0.50;
-		outColor = vec4(cas_sharpen(inUV.xy, cas_sharpness), 1.0);
-	}
+		outColor = texture(rgb[0], inUV.xy).rgba;
 
 	if (do_srgb)
 	{

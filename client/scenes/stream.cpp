@@ -709,13 +709,12 @@ std::array<std::shared_ptr<shard_accumulator::blit_handle>, 3> scenes::stream::c
 
 	// Just-in-time catch window in low-latency mode: if no frame newer than
 	// last_blitted_frame_index is ready right after xrWaitFrame(), wait up to
-	// 3.0 ms (notified immediately by push_blit_handle() on decode completion).
-	// Defoveate + submit takes ~1.8 ms out of an 8.33 ms 120 Hz frame, so 3.0 ms
-	// leaves >3.5 ms margin before VSync (VsyncDelay stays 0) while catching
-	// slightly-late frames on the same VSync instead of stalling +8.33 ms.
+	// 2.5 ms (notified immediately by push_blit_handle() on decode completion).
+	// With 1-tap Defoveate (~0.78 ms GPU), 2.5 ms leaves >4.5 ms margin before
+	// VSync (VsyncDelay stays 0) while catching decode jitter bumps on the same VSync.
 	if (low_latency and last_blitted_frame_index > 0 and max_frame_idx(common_frames) <= last_blitted_frame_index)
 	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(3000);
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::microseconds(2500);
 		frames_cv.wait_until(lock, deadline, [&]() {
 			if (state_ == state::shutdown or state_ == state::stalled)
 				return true;

@@ -125,6 +125,24 @@ void main()
 			texture(source[iz], (center + d2) * inv_tex) +
 			texture(source[iz], (center - d2) * inv_tex)
 		);
+
+		// 5-tap AMD FidelityFX CAS in linear RGB on the PC GPU (~0.02 ms on RTX 4090,
+		// 0.00 ms on headset GPU). Keeps headset Defoveate at 1-tap (~0.78 ms, VsyncDelay=0).
+		vec3 e = max(colour.rgb, vec3(0.0));
+		vec3 b = max(texture(source[iz], (center + vec2(0.0, -step_px.y)) * inv_tex).rgb, vec3(0.0));
+		vec3 d = max(texture(source[iz], (center + vec2(-step_px.x, 0.0)) * inv_tex).rgb, vec3(0.0));
+		vec3 f = max(texture(source[iz], (center + vec2(step_px.x, 0.0)) * inv_tex).rgb, vec3(0.0));
+		vec3 h = max(texture(source[iz], (center + vec2(0.0, step_px.y)) * inv_tex).rgb, vec3(0.0));
+
+		vec3 mn = min(min(b, d), min(f, min(h, e)));
+		vec3 mx = max(max(b, d), max(f, max(h, e)));
+
+		const float cas_sharpness = 0.65;
+		vec3 amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3(1e-5)), 0.0, 1.0));
+		float peak = -1.0 / mix(8.0, 5.0, cas_sharpness);
+		vec3 w = amp * peak;
+
+		colour.rgb = clamp(((b + d + f + h) * w + e) / (1.0 + 4.0 * w), 0.0, 1.0);
 	}
 	else
 	{
