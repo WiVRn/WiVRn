@@ -225,20 +225,6 @@ private:
 	std::optional<std::tuple<xr::spaces, glm::vec3, glm::quat>> recentering_context;
 	void update_gui_position(xr::spaces controller, float predicted_display_period);
 
-	// Height offset space for rotation warp (matches tracking thread's space)
-	xr::space height_offset_space;
-	float applied_height_offset = 0;
-
-	// Rotation warp parameters per view (quaternion + FOV tangents for unproject/reproject)
-	struct warp_params
-	{
-		glm::quat rotation; // q_rel = q_capture^(-1) * q_current (output -> capture rotation)
-		glm::vec2 tan_fov_min; // tan(angle_left), tan(angle_down)
-		glm::vec2 tan_fov_max; // tan(angle_right), tan(angle_up)
-	};
-	std::array<warp_params, view_count> current_warp_params;
-	bool warp_enabled = false;
-
 	// Keep a reference to the resources needed to blit the images until vkWaitForFences
 	std::array<std::shared_ptr<wivrn::shard_accumulator::blit_handle>, decoder_count> current_blit_handles;
 
