@@ -35,6 +35,7 @@
 #include "encoder/video_encoder.h"
 #include "inplace_vector.hpp"
 #include "utils/method.h"
+#include "utils/rt_priority.h"
 #include "utils/wivrn_trace.h"
 
 #include "xrt/xrt_config_build.h" // IWYU pragma: keep
@@ -275,6 +276,12 @@ xrt_result_t compositor::mark_frame(int64_t frame_id,
 
 xrt_result_t compositor::layer_commit(xrt_graphics_sync_handle_t sync_handle)
 {
+	thread_local bool rt_init = false;
+	if (not rt_init)
+	{
+		rt_init = true;
+		set_thread_realtime_priority("compositor");
+	}
 	u_graphics_sync_unref(&sync_handle);
 
 	// Move waited frame to rendering frame, clear waited.
@@ -611,6 +618,7 @@ int compositor::acquire_image()
 
 void compositor::encoder_work(std::stop_token tok)
 {
+	set_thread_realtime_priority("encoder_work");
 	while (not tok.stop_requested())
 	{
 		auto req = encode_request.exchange(-1);

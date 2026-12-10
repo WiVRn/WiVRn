@@ -27,6 +27,7 @@
 
 #include "os/os_time.h"
 #include "util/u_debug.h"
+#include "utils/rt_priority.h"
 
 DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 1.f)
 
@@ -47,6 +48,7 @@ pacer::pacer(uint64_t frame_duration) :
         frame_times(5000),
         frame_times_compute(frame_times),
         worker([this](std::stop_token t) {
+	        set_thread_realtime_priority("pacer_worker", /*allow_rt=*/false);
 	        std::vector<XrDuration> samples;
 	        while (not t.stop_requested())
 	        {

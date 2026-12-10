@@ -22,6 +22,7 @@
 #include "util/u_time.h"
 #include "util/u_var.h"
 #include "utils/method.h"
+#include "utils/rt_priority.h"
 #include <algorithm>
 #include <cassert>
 #include <cmath>
@@ -211,6 +212,12 @@ int64_t lerp0(int64_t a, int64_t b, double t)
 
 void app_pacer::mark_gpu_done(int64_t frame_id, int64_t when_ns)
 {
+	thread_local bool rt_init = false;
+	if (not rt_init)
+	{
+		rt_init = true;
+		set_thread_realtime_priority("app_gpu_waiter");
+	}
 	auto & frame = get_frame(frame_id);
 	if (frame.frame_id != frame_id or not(frame.wake_up and frame.delivered))
 		return;
