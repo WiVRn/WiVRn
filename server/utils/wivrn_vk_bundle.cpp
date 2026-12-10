@@ -24,6 +24,7 @@
 #include "wivrn_config.h"
 
 #include <format>
+#include <optional>
 #include <ranges>
 #include <set>
 
@@ -285,6 +286,10 @@ wivrn::vk_bundle::vk_bundle() :
 #ifdef VK_EXT_calibrated_timestamps
 		        VK_EXT_CALIBRATED_TIMESTAMPS_EXTENSION_NAME,
 #endif
+// For real-time GPU queue preemption over background apps
+#ifdef VK_KHR_global_priority
+		        VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME,
+#endif
 		};
 		for (auto & ext: physical_device.enumerateDeviceExtensionProperties())
 		{
@@ -352,15 +357,59 @@ wivrn::vk_bundle::vk_bundle() :
 		}
 #endif
 
-		device = vk::raii::Device(
-		        physical_device,
-		        vk::DeviceCreateInfo{
-		                .pNext = &feat.get(),
-		                .queueCreateInfoCount = uint32_t(queues_info.size()),
-		                .pQueueCreateInfos = queues_info.data(),
-		                .enabledExtensionCount = uint32_t(device_extensions.size()),
-		                .ppEnabledExtensionNames = device_extensions.data(),
-		        });
+		auto create_device_with_prio = [&](std::optional<vk::QueueGlobalPriorityKHR> prio) {
+			std::vector<vk::DeviceQueueCreateInfo> qinfos = queues_info;
+			vk::DeviceQueueGlobalPriorityCreateInfoKHR prio_info{};
+			if (prio)
+			{
+				prio_info.globalPriority = *prio;
+				for (auto & qi: qinfos)
+					qi.pNext = &prio_info;
+			}
+			return vk::raii::Device(
+			        physical_device,
+			        vk::DeviceCreateInfo{
+			                .pNext = &feat.get(),
+			                .queueCreateInfoCount = uint32_t(qinfos.size()),
+			                .pQueueCreateInfos = qinfos.data(),
+			                .enabledExtensionCount = uint32_t(device_extensions.size()),
+			                .ppEnabledExtensionNames = device_extensions.data(),
+			        });
+		};
+
+#ifdef VK_KHR_global_priority
+		if (has_device_ext(VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME))
+		{
+			const std::array candidates{
+			        std::pair{vk::QueueGlobalPriorityKHR::eRealtime, "REALTIME"},
+			        std::pair{vk::QueueGlobalPriorityKHR::eHigh, "HIGH"},
+			};
+			bool created = false;
+			for (auto [prio, label]: candidates)
+			{
+				try
+				{
+					device = create_device_with_prio(prio);
+					U_LOG_I("GPU queue global priority: %s", label);
+					created = true;
+					break;
+				}
+				catch (const vk::SystemError & e)
+				{
+					U_LOG_D("GPU queue global priority %s unavailable: %s", label, e.what());
+				}
+			}
+			if (not created)
+			{
+				device = create_device_with_prio(std::nullopt);
+				U_LOG_I("GPU queue global priority: MEDIUM (default)");
+			}
+		}
+		else
+#endif
+		{
+			device = create_device_with_prio(std::nullopt);
+		}
 
 		queue.queue = device.getQueue(queue.family_index, queue_index);
 		name(queue.queue, "compute queue");

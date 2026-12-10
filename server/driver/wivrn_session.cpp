@@ -28,6 +28,7 @@
 #include "server/ipc_server.h"
 #include "utils/load_icon.h"
 #include "utils/method.h"
+#include "utils/rt_priority.h"
 #include "utils/scoped_lock.h"
 #include "utils/wivrn_trace.h"
 
@@ -1071,6 +1072,7 @@ struct refresh_rate_adjuster
 
 void wivrn_session::run_net(std::stop_token stop)
 {
+	set_thread_realtime_priority("session_net");
 	resume_session();
 	while (not stop.stop_requested())
 	{

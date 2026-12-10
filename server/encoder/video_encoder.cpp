@@ -24,6 +24,7 @@
 
 #include "encoder_settings.h"
 #include "os/os_time.h"
+#include "utils/rt_priority.h"
 #include "utils/wivrn_trace.h"
 #include "wivrn_config.h"
 
@@ -50,6 +51,7 @@ namespace wivrn
 
 video_encoder::sender::sender() :
         thread([this](std::stop_token t) {
+	        set_thread_realtime_priority("video_sender");
 	        while (not t.stop_requested())
 	        {
 		        data * d = nullptr;
