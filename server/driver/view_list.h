@@ -40,9 +40,11 @@ class view_list
 {
 	pose_list head_poses{device_id::HEAD};
 	std::mutex mutex;
+	// Returned as-is until the headset sends its first tracking packet:
+	// keep them deterministic (identity poses, empty FOV, no valid flags).
 	XrViewStateFlags flags{};
-	std::array<xrt_pose, 2> poses;
-	std::array<xrt_fov, 2> fovs;
+	std::array<xrt_pose, 2> poses{{XRT_POSE_IDENTITY, XRT_POSE_IDENTITY}};
+	std::array<xrt_fov, 2> fovs{};
 
 public:
 	void update_tracking(const from_headset::tracking & tracking, const clock_offset & offset);
