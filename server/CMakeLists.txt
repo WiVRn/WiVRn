@@ -263,6 +263,7 @@ if (WIVRN_BUILD_SERVER)
 			xrt-interfaces
 
 			PkgConfig::AVAHI
+			dbus-1
 			Eigen3::Eigen
 			wivrn-common
 			wivrn-common-server

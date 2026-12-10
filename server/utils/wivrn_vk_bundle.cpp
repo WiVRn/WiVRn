@@ -380,6 +380,26 @@ wivrn::vk_bundle::vk_bundle() :
 #ifdef VK_KHR_global_priority
 		if (has_device_ext(VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME))
 		{
+			auto qprops2 = physical_device.getQueueFamilyProperties2<vk::StructureChain<vk::QueueFamilyProperties2, vk::QueueFamilyGlobalPriorityPropertiesKHR>>();
+			auto all_queues_support = [&](vk::QueueGlobalPriorityKHR prio) {
+				for (const auto & qi: queues_info)
+				{
+					const auto & gp = qprops2.at(qi.queueFamilyIndex).get<vk::QueueFamilyGlobalPriorityPropertiesKHR>();
+					bool found = false;
+					for (uint32_t k = 0; k < gp.priorityCount; ++k)
+					{
+						if (gp.priorities[k] == prio)
+						{
+							found = true;
+							break;
+						}
+					}
+					if (not found)
+						return false;
+				}
+				return true;
+			};
+
 			const std::array candidates{
 			        std::pair{vk::QueueGlobalPriorityKHR::eRealtime, "REALTIME"},
 			        std::pair{vk::QueueGlobalPriorityKHR::eHigh, "HIGH"},
@@ -387,6 +407,8 @@ wivrn::vk_bundle::vk_bundle() :
 			bool created = false;
 			for (auto [prio, label]: candidates)
 			{
+				if (not all_queues_support(prio))
+					continue;
 				try
 				{
 					device = create_device_with_prio(prio);
@@ -402,7 +424,7 @@ wivrn::vk_bundle::vk_bundle() :
 			if (not created)
 			{
 				device = create_device_with_prio(std::nullopt);
-				U_LOG_I("GPU queue global priority: MEDIUM (default)");
+				U_LOG_I("GPU queue global priority: MEDIUM (grant cap_sys_nice to enable HIGH/REALTIME on NVIDIA)");
 			}
 		}
 		else
