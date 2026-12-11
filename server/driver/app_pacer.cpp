@@ -19,6 +19,7 @@
 #include "app_pacer.h"
 
 #include "util/u_debug.h"
+#include "util/u_logging.h"
 #include "util/u_time.h"
 #include "util/u_var.h"
 #include "utils/method.h"
@@ -45,6 +46,10 @@ class app_pacer : public u_pacing_app
 	int64_t cpu_time = 0;
 	int64_t gpu_time = 0;
 	int64_t compositor_time = 0;
+	int64_t last_w2b_ns = 0;
+	int64_t last_b2d_ns = 0;
+	int64_t last_raw_gpu_ns = 0;
+	int64_t last_g2l_ns = 0;
 
 	u_var_draggable_f32 min_margin_ms;
 
@@ -52,7 +57,9 @@ class app_pacer : public u_pacing_app
 	{
 		int64_t frame_id;
 		int64_t wake_up;
+		int64_t begin;
 		int64_t delivered;
+		int64_t gpu_done;
 	};
 	std::array<frame, 16> frames{};
 
@@ -104,7 +111,12 @@ public:
 	void mark_discarded(int64_t frame_id, int64_t when_ns);
 	void mark_delivered(int64_t frame_id, int64_t when_ns, int64_t display_time_ns);
 	void mark_gpu_done(int64_t frame_id, int64_t when_ns);
-	void latched(int64_t frame_id, int64_t when_ns, int64_t system_frame_id) {}
+	void latched(int64_t frame_id, int64_t when_ns, int64_t system_frame_id)
+	{
+		auto & frame = get_frame(frame_id);
+		if (frame.frame_id == frame_id and frame.gpu_done)
+			last_g2l_ns = when_ns - frame.gpu_done;
+	}
 	void retired(int64_t frame_id, int64_t when_ns) {}
 	void info(int64_t predicted_display_time_ns,
 	          int64_t predicted_display_period_ns,
@@ -158,6 +170,20 @@ void app_pacer::predict(int64_t now_ns,
 		*out_predicted_display_period = period;
 		*out_wake_up_time = last_display_time - (cpu_time + gpu_time + compositor_time + int64_t(U_TIME_1MS_IN_NS * min_margin_ms.val));
 	}
+
+	if (frame_id % 240 == 0)
+	{
+		U_LOG_I("app_pacer: cpu=%.2fms (w2b=%.2f b2d=%.2f) gpu=%.2fms (raw=%.2f g2l=%.2f) comp=%.2fms sleep=%.2fms ahead=%.2fms",
+		        cpu_time * 1e-6,
+		        last_w2b_ns * 1e-6,
+		        last_b2d_ns * 1e-6,
+		        gpu_time * 1e-6,
+		        last_raw_gpu_ns * 1e-6,
+		        last_g2l_ns * 1e-6,
+		        compositor_time * 1e-6,
+		        (*out_wake_up_time - now_ns) * 1e-6,
+		        (last_display_time - *out_wake_up_time) * 1e-6);
+	}
 }
 
 void app_pacer::mark_point(int64_t frame_id, enum u_timing_point point, int64_t when_ns)
@@ -171,6 +197,8 @@ void app_pacer::mark_point(int64_t frame_id, enum u_timing_point point, int64_t 
 			frame.wake_up = when_ns;
 			break;
 		case U_TIMING_POINT_BEGIN:
+			frame.begin = when_ns;
+			break;
 		case U_TIMING_POINT_SUBMIT_BEGIN:
 		case U_TIMING_POINT_SUBMIT_END:
 			break;
@@ -216,6 +244,13 @@ void app_pacer::mark_gpu_done(int64_t frame_id, int64_t when_ns)
 		return;
 
 	std::lock_guard lock(mutex);
+	frame.gpu_done = when_ns;
+	if (frame.begin)
+	{
+		last_w2b_ns = frame.begin - frame.wake_up;
+		last_b2d_ns = frame.delivered - frame.begin;
+	}
+	last_raw_gpu_ns = when_ns - frame.delivered;
 	cpu_time = lerp0(cpu_time, std::min(3 * period, frame.delivered - frame.wake_up), 0.1);
 	gpu_time = lerp0(gpu_time, std::min(3 * period, when_ns - frame.delivered), 0.1);
 }

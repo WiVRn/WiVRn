@@ -27,6 +27,7 @@
 
 #include "os/os_time.h"
 #include "util/u_debug.h"
+#include "util/u_logging.h"
 
 DEBUG_GET_ONCE_FLOAT_OPTION(client_margin_ms, "WIVRN_CLIENT_MARGIN_MS", 1.f)
 
@@ -146,6 +147,18 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 
 	if (feedback.stream_index == 0)
 	{
+		if (feedback.frame_index % 120 == 0)
+		{
+			U_LOG_I("pacer: safe=%.2fms enc=%.2fms net=%.2fms vdec=%.2fms dec=%.2fms blit=%.2fms disp=%.2fms r2d=%.2fms",
+			        safe_present_to_decoded_ns * 1e-6,
+			        (feedback.encode_end - feedback.encode_begin) * 1e-6,
+			        (offset.from_headset(feedback.received_last_packet) - feedback.send_begin) * 1e-6,
+			        (feedback.received_from_decoder - feedback.sent_to_decoder) * 1e-6,
+			        (times.decoded - times.present) * 1e-6,
+			        (offset.from_headset(feedback.blitted) - times.present) * 1e-6,
+			        feedback.displayed ? (offset.from_headset(feedback.displayed) - times.present) * 1e-6 : 0.0,
+			        mean_render_to_display_ns * 1e-6);
+		}
 		if (feedback.frame_index % 100 == 0)
 		{
 			std::unique_lock lock(compute_mutex);
