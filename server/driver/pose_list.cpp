@@ -85,7 +85,8 @@ xrt_space_relation pose_list::extrapolate(const xrt_space_relation & a, const xr
 		xrt_quat dq;
 		math_quat_exp_so3(&dtheta, &dq);
 
-		map_quat(res.pose.orientation) = map_quat(res.pose.orientation) * map_quat(dq);
+		// OpenXR angular_velocity is in baseSpace (world frame) => left-multiply dq * q
+		map_quat(res.pose.orientation) = map_quat(dq) * map_quat(res.pose.orientation);
 	}
 
 	return res;
