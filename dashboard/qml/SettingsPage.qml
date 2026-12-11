@@ -178,6 +178,67 @@ Kirigami.ScrollablePage {
                 }
             }
 
+            Kirigami.Separator {
+                Kirigami.FormData.isSection: true
+            }
+
+            Kirigami.Heading {
+                text: i18n("Latency tuning")
+                level: 2
+                type: Kirigami.Heading.Type.Primary
+            }
+            RowLayout {
+                Controls.CheckBox {
+                    id: single_stream_sbs
+                    text: i18n("Side-by-side single-stream encoding")
+                }
+                Kirigami.ContextualHelpButton {
+                    toolTipText: i18n("Encode both eyes as a single wide side-by-side stream instead of two separate eye streams.\nLowers per-stream overhead at high resolutions; requires a client and encoder that support the wide format.")
+                }
+            }
+            RowLayout {
+                Controls.CheckBox {
+                    id: raw_tracking
+                    text: i18n("Raw tracking fast path")
+                }
+                Kirigami.ContextualHelpButton {
+                    toolTipText: i18n("Feed freshly captured headset poses and IMU samples directly into prediction instead of the buffered tracking pipeline.\nReduces tracking-to-photon latency, notably for 500 Hz controllers.")
+                }
+            }
+            RowLayout {
+                Controls.CheckBox {
+                    id: disable_foveation
+                    text: i18n("Disable foveated encoding")
+                }
+                Kirigami.ContextualHelpButton {
+                    toolTipText: i18n("Stream the full-resolution image without foveated encoding.\nRemoves headset-side foveation GPU work; pairs well with PC-side sharpening.")
+                }
+            }
+            Controls.CheckBox {
+                id: pacer_bypass
+                text: i18n("Bypass adaptive pacer (fixed pipeline delay)")
+            }
+            RowLayout {
+                visible: pacer_bypass.checked
+                Kirigami.FormData.label: i18n("Fixed pipeline delay")
+                Controls.Slider {
+                    id: pacer_fixed_ms
+                    Layout.fillWidth: true
+                    from: 2.0
+                    to: 20.0
+                    stepSize: 0.5
+                    value: Settings.pacerFixedMs
+                }
+                Controls.Label {
+                    text: pacer_fixed_ms.value.toFixed(1)
+                    Layout.preferredWidth: 35
+                    Layout.alignment: Qt.AlignRight
+                }
+                Kirigami.ContextualHelpButton {
+                    toolTipText: i18n("Fixed present-to-decoded pipeline delay used when the adaptive pacer is bypassed.\nOnly applies with 'Bypass adaptive pacer' enabled.")
+                }
+            }
+
             Controls.CheckBox {
                 id: adb_custom
                 Layout.row: 0
@@ -341,6 +402,11 @@ Kirigami.ScrollablePage {
         }
         Settings.lhStickDeadzone = lh_stick_deadzone.value;
         Settings.hidForwarding = hid_forwarding.checked;
+        Settings.singleStreamSbs = single_stream_sbs.checked;
+        Settings.rawTracking = raw_tracking.checked;
+        Settings.disableFoveation = disable_foveation.checked;
+        Settings.pacerBypass = pacer_bypass.checked;
+        Settings.pacerFixedMs = pacer_fixed_ms.value;
 
         DashboardSettings.auto_connect_usb = auto_connect_usb.checked;
     }
@@ -353,6 +419,11 @@ Kirigami.ScrollablePage {
         lh_max_extrapolation.value = Settings.lhMaxExtrapolation;
         lh_stick_deadzone.value = Settings.lhStickDeadzone;
         hid_forwarding.checked = Settings.hidForwarding;
+        single_stream_sbs.checked = Settings.singleStreamSbs;
+        raw_tracking.checked = Settings.rawTracking;
+        disable_foveation.checked = Settings.disableFoveation;
+        pacer_bypass.checked = Settings.pacerBypass;
+        pacer_fixed_ms.value = Settings.pacerFixedMs;
 
         auto_connect_usb.checked = DashboardSettings.auto_connect_usb;
 

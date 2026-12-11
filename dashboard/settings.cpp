@@ -584,6 +584,88 @@ void Settings::save(wivrn_server * server)
 		settingsChanged();
 }
 
+// Latency tuning settings. Defaults mirror server/driver/configuration.h so the
+// UI shows what the server would actually do for a config without these keys.
+bool Settings::singleStreamSbs() const
+{
+	auto it = m_jsonSettings.find("single-stream-sbs");
+	if (it != m_jsonSettings.end() and it->is_boolean())
+		return *it;
+	return true;
+}
+
+void Settings::set_singleStreamSbs(const bool & value)
+{
+	auto old = singleStreamSbs();
+	m_jsonSettings["single-stream-sbs"] = value;
+	if (old != value)
+		singleStreamSbsChanged();
+}
+
+bool Settings::rawTracking() const
+{
+	auto it = m_jsonSettings.find("raw-tracking");
+	if (it != m_jsonSettings.end() and it->is_boolean())
+		return *it;
+	return true;
+}
+
+void Settings::set_rawTracking(const bool & value)
+{
+	auto old = rawTracking();
+	m_jsonSettings["raw-tracking"] = value;
+	if (old != value)
+		rawTrackingChanged();
+}
+
+bool Settings::disableFoveation() const
+{
+	auto it = m_jsonSettings.find("disable-foveation");
+	if (it != m_jsonSettings.end() and it->is_boolean())
+		return *it;
+	return true;
+}
+
+void Settings::set_disableFoveation(const bool & value)
+{
+	auto old = disableFoveation();
+	m_jsonSettings["disable-foveation"] = value;
+	if (old != value)
+		disableFoveationChanged();
+}
+
+bool Settings::pacerBypass() const
+{
+	auto it = m_jsonSettings.find("pacer-bypass");
+	if (it != m_jsonSettings.end() and it->is_boolean())
+		return *it;
+	return false;
+}
+
+void Settings::set_pacerBypass(const bool & value)
+{
+	auto old = pacerBypass();
+	m_jsonSettings["pacer-bypass"] = value;
+	if (old != value)
+		pacerBypassChanged();
+}
+
+float Settings::pacerFixedMs() const
+{
+	auto it = m_jsonSettings.find("pacer-fixed-ms");
+	if (it != m_jsonSettings.end() and it->is_number())
+		return *it;
+	return 8.5f;
+}
+
+void Settings::set_pacerFixedMs(const float & value)
+{
+	auto old = pacerFixedMs();
+	m_jsonSettings["pacer-fixed-ms"] = value;
+	if (old != value)
+		pacerFixedMsChanged();
+}
+
 void Settings::restore_defaults()
 {
 	m_jsonSettings.erase("encoder");
@@ -596,6 +678,11 @@ void Settings::restore_defaults()
 	m_jsonSettings.erase("application");
 	m_jsonSettings.erase("port");
 	m_jsonSettings.erase("hostname");
+	m_jsonSettings.erase("single-stream-sbs");
+	m_jsonSettings.erase("raw-tracking");
+	m_jsonSettings.erase("disable-foveation");
+	m_jsonSettings.erase("pacer-bypass");
+	m_jsonSettings.erase("pacer-fixed-ms");
 	emitAllChanged();
 }
 
