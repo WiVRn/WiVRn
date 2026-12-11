@@ -61,11 +61,14 @@ struct configuration
 	std::optional<float> lh_stick_deadzone;
 	bool hid_forwarding = false;
 	bool tcp_only = false;
-	bool disable_foveation = false;
-	bool single_stream_sbs = false;
+	// Fork-optimal defaults (measured MTP p95 15.53 ms profile): foveation off
+	// (5-tap CAS runs PC-side in foveation.comp), SBS single-stream encode,
+	// raw 500 Hz tracking on. Config file / env overrides still win for deviations.
+	bool disable_foveation = true;
+	bool single_stream_sbs = true;
 	bool pacer_bypass = false;
 	float pacer_fixed_ms = 8.5f;
-	bool raw_tracking = false;
+	bool raw_tracking = true;
 	int port = wivrn::default_port;
 	std::string hostname = wivrn::hostname();
 	service_publication publication = service_publication::avahi;

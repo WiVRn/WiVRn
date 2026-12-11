@@ -30,7 +30,8 @@
 #include <ranges>
 
 // Default value is half the compositor margin
-DEBUG_GET_ONCE_FLOAT_OPTION(min_margin_ms, "U_PACING_APP_MIN_MARGIN_MS", 1.5f)
+// 0.3 ms: fork-tuned default (measured profile); override via env for experiments.
+DEBUG_GET_ONCE_FLOAT_OPTION(min_margin_ms, "U_PACING_APP_MIN_MARGIN_MS", 0.3f)
 
 namespace wivrn
 {
