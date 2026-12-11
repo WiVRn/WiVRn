@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdlib>
 #include <dbus/dbus.h>
 #include <mutex>
 #include <pthread.h>
@@ -22,6 +23,19 @@ namespace wivrn
 
 inline bool set_thread_realtime_priority(const char * thread_name, bool allow_rt = true)
 {
+	// A/B measurement knob: WIVRN_RT=0 disables all RT/nice scheduling (logged once at startup)
+	static const bool rt_disabled = []() {
+		const char * env = std::getenv("WIVRN_RT");
+		if (env and std::atoi(env) == 0)
+		{
+			U_LOG_I("rt_priority: WIVRN_RT=0 — real-time scheduling disabled (A/B mode)");
+			return true;
+		}
+		return false;
+	}();
+	if (rt_disabled)
+		return false;
+
 	const uint64_t tid = static_cast<uint64_t>(syscall(SYS_gettid));
 
 	// 1. Try direct SCHED_FIFO first (succeeds when cap_sys_nice or RLIMIT_RTPRIO is granted).
