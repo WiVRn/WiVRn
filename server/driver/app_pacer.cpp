@@ -133,31 +133,24 @@ void app_pacer::predict(int64_t now_ns,
 	get_frame(frame_id) = {.frame_id = frame_id};
 
 	// no need to lock, called in same thread as writes
-	auto min_ready = now_ns + cpu_time + gpu_time + compositor_time;
+	const int64_t margin_ns = int64_t(U_TIME_1MS_IN_NS * min_margin_ms.val);
+	const int64_t app_work_ns = cpu_time + gpu_time;
+	auto min_ready = now_ns + app_work_ns + compositor_time;
 	// The ideal display time: one frame after the last
 	last_display_time += period;
 	// Sync phase with compositor
 	last_display_time = compositor_display_time + period * ((period / 2 + last_display_time - compositor_display_time) / period);
 
-	if (min_ready > last_display_time and min_ready < last_display_time + period)
-	{
-		// We are limited by app time, don't wait
-		*out_wake_up_time = now_ns;
-		*out_predicted_display_period = period; // FIXME: may be more than one frame
-		while (last_display_time < min_ready)
-			last_display_time += period;
-		*out_predicted_display_time = last_display_time;
-	}
-	else
-	{
-		// Ensure display time is achievable
-		while (last_display_time < min_ready)
-			last_display_time += period;
+	// Ensure display time is achievable; even if we bump last_display_time to the
+	// next VSync, sleep until the new wake deadline instead of waking immediately
+	// at now_ns (which previously locked fast apps ~8.33 ms early with stale poses).
+	while (last_display_time < min_ready)
+		last_display_time += period;
 
-		*out_predicted_display_time = last_display_time;
-		*out_predicted_display_period = period;
-		*out_wake_up_time = last_display_time - (cpu_time + gpu_time + compositor_time + int64_t(U_TIME_1MS_IN_NS * min_margin_ms.val));
-	}
+	*out_predicted_display_time = last_display_time;
+	*out_predicted_display_period = period;
+	const int64_t ideal_wake = last_display_time - (app_work_ns + compositor_time + margin_ns);
+	*out_wake_up_time = std::max(now_ns, ideal_wake);
 }
 
 void app_pacer::mark_point(int64_t frame_id, enum u_timing_point point, int64_t when_ns)
@@ -216,8 +209,11 @@ void app_pacer::mark_gpu_done(int64_t frame_id, int64_t when_ns)
 		return;
 
 	std::lock_guard lock(mutex);
-	cpu_time = lerp0(cpu_time, std::min(3 * period, frame.delivered - frame.wake_up), 0.1);
-	gpu_time = lerp0(gpu_time, std::min(3 * period, when_ns - frame.delivered), 0.1);
+	// Clamp single-frame outliers (e.g. Unity GC/loading hitches) to 1.5x period
+	// so they don't permanently inflate app_pacer early wake times.
+	const int64_t max_sample = (period * 3) / 2;
+	cpu_time = lerp0(cpu_time, std::min(max_sample, std::max<int64_t>(0, frame.delivered - frame.wake_up)), 0.1);
+	gpu_time = lerp0(gpu_time, std::min(max_sample, std::max<int64_t>(0, when_ns - frame.delivered)), 0.1);
 }
 
 pacing_app_factory::pacing_app_factory() :
