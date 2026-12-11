@@ -572,8 +572,8 @@ layer_squasher::do_layers(
 			auto h1 = tan(all_layers_fov.angle_up) - tan(all_layers_fov.angle_down);
 			auto w2 = tan(fovs[view].angle_right) - tan(fovs[view].angle_left);
 			auto h2 = tan(fovs[view].angle_up) - tan(fovs[view].angle_down);
-			viewports[view].w = std::max<uint32_t>(min_size.extent.w, viewports[view].w * w1 / w2);
-			viewports[view].h = std::max<uint32_t>(min_size.extent.h, viewports[view].h * h1 / h2);
+			viewports[view].w = std::min<uint32_t>(extent3D.width, std::max<uint32_t>(min_size.extent.w, viewports[view].w * w1 / w2));
+			viewports[view].h = std::min<uint32_t>(extent3D.height, std::max<uint32_t>(min_size.extent.h, viewports[view].h * h1 / h2));
 		}
 
 		ubo.view = viewports[view];

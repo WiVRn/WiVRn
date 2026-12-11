@@ -355,6 +355,8 @@ xrt_result_t compositor::layer_commit(xrt_graphics_sync_handle_t sync_handle)
 		// no fast-path, squash layers
 		std::array<xrt_pose, 2> poses;
 		const auto extent = images[0].image.info().extent;
+		const bool sbs_mode = settings[0].codec != video_codec::raw and settings[1].codec == video_codec::raw;
+		const int eye_width = int(sbs_mode ? extent.width / 2 : extent.width);
 		std::tie(poses, src_fov, src_rect) = squasher.do_layers(
 		        vk.device,
 		        cmd,
@@ -362,7 +364,7 @@ xrt_result_t compositor::layer_commit(xrt_graphics_sync_handle_t sync_handle)
 		        pacer.get_frame_duration(),
 		        frame.rendering,
 		        layer_accum,
-		        xrt_rect{.extent{.w = int(extent.width), .h = int(extent.height)}});
+		        xrt_rect{.extent{.w = eye_width, .h = int(extent.height)}});
 
 		src = squasher.get_views();
 
