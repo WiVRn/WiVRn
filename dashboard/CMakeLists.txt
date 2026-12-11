@@ -84,6 +84,7 @@ target_link_libraries(wivrn-dashboard
     QCoro::Core
     QCoro::Network
     QCoro::Qml
+    nlohmann_json::nlohmann_json
     wivrn-common-base
     wivrn-common-server
     wivrn-external
