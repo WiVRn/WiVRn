@@ -83,8 +83,6 @@ public:
 	Q_PROPERTY(bool singleStreamSbs READ singleStreamSbs WRITE set_singleStreamSbs NOTIFY singleStreamSbsChanged)
 	Q_PROPERTY(bool rawTracking READ rawTracking WRITE set_rawTracking NOTIFY rawTrackingChanged)
 	Q_PROPERTY(bool disableFoveation READ disableFoveation WRITE set_disableFoveation NOTIFY disableFoveationChanged)
-	Q_PROPERTY(bool pacerBypass READ pacerBypass WRITE set_pacerBypass NOTIFY pacerBypassChanged)
-	Q_PROPERTY(float pacerFixedMs READ pacerFixedMs WRITE set_pacerFixedMs NOTIFY pacerFixedMsChanged)
 
 	Q_PROPERTY(bool flatpak READ flatpak CONSTANT)
 	Q_PROPERTY(int default_port READ default_port CONSTANT)
@@ -106,8 +104,6 @@ public:
 	SETTER_GETTER_NOTIFY(bool, singleStreamSbs)
 	SETTER_GETTER_NOTIFY(bool, rawTracking)
 	SETTER_GETTER_NOTIFY(bool, disableFoveation)
-	SETTER_GETTER_NOTIFY(bool, pacerBypass)
-	SETTER_GETTER_NOTIFY(float, pacerFixedMs)
 	SETTER_GETTER_NOTIFY(bool, tcpOnly)
 	SETTER_GETTER_NOTIFY(int, port)
 	SETTER_GETTER_NOTIFY(QString, hostname)

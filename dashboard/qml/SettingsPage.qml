@@ -214,35 +214,6 @@ Kirigami.ScrollablePage {
                     toolTipText: i18n("Stream the full-resolution image without foveated encoding.\nRemoves headset-side foveation GPU work; pairs well with PC-side sharpening.")
                 }
             }
-            RowLayout {
-                Controls.CheckBox {
-                    id: pacer_bypass
-                    text: i18n("Bypass adaptive pacer (fixed pipeline delay)")
-                }
-                Kirigami.ContextualHelpButton {
-                    toolTipText: i18n("Use a fixed present-to-decoded pipeline delay instead of adaptive (P95) pacing.\nThe right mode is game-dependent: adaptive pacing suits variable-load titles such as Beat Saber; a fixed delay can suit applications with very stable frame pacing.\nThis is a global setting - switch it per game if needed.")
-                }
-            }
-            RowLayout {
-                visible: pacer_bypass.checked
-                Kirigami.FormData.label: i18n("Fixed pipeline delay")
-                Controls.Slider {
-                    id: pacer_fixed_ms
-                    Layout.fillWidth: true
-                    from: 2.0
-                    to: 20.0
-                    stepSize: 0.5
-                    value: Settings.pacerFixedMs
-                }
-                Controls.Label {
-                    text: pacer_fixed_ms.value.toFixed(1)
-                    Layout.preferredWidth: 35
-                    Layout.alignment: Qt.AlignRight
-                }
-                Kirigami.ContextualHelpButton {
-                    toolTipText: i18n("Fixed present-to-decoded pipeline delay used when the adaptive pacer is bypassed.\nOnly applies with 'Bypass adaptive pacer' enabled.")
-                }
-            }
 
             Controls.CheckBox {
                 id: adb_custom
@@ -410,8 +381,6 @@ Kirigami.ScrollablePage {
         Settings.singleStreamSbs = single_stream_sbs.checked;
         Settings.rawTracking = raw_tracking.checked;
         Settings.disableFoveation = disable_foveation.checked;
-        Settings.pacerBypass = pacer_bypass.checked;
-        Settings.pacerFixedMs = pacer_fixed_ms.value;
 
         DashboardSettings.auto_connect_usb = auto_connect_usb.checked;
     }
@@ -427,8 +396,6 @@ Kirigami.ScrollablePage {
         single_stream_sbs.checked = Settings.singleStreamSbs;
         raw_tracking.checked = Settings.rawTracking;
         disable_foveation.checked = Settings.disableFoveation;
-        pacer_bypass.checked = Settings.pacerBypass;
-        pacer_fixed_ms.value = Settings.pacerFixedMs;
 
         auto_connect_usb.checked = DashboardSettings.auto_connect_usb;
 

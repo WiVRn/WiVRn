@@ -634,38 +634,6 @@ void Settings::set_disableFoveation(const bool & value)
 		disableFoveationChanged();
 }
 
-bool Settings::pacerBypass() const
-{
-	auto it = m_jsonSettings.find("pacer-bypass");
-	if (it != m_jsonSettings.end() and it->is_boolean())
-		return *it;
-	return false;
-}
-
-void Settings::set_pacerBypass(const bool & value)
-{
-	auto old = pacerBypass();
-	m_jsonSettings["pacer-bypass"] = value;
-	if (old != value)
-		pacerBypassChanged();
-}
-
-float Settings::pacerFixedMs() const
-{
-	auto it = m_jsonSettings.find("pacer-fixed-ms");
-	if (it != m_jsonSettings.end() and it->is_number())
-		return *it;
-	return 8.5f;
-}
-
-void Settings::set_pacerFixedMs(const float & value)
-{
-	auto old = pacerFixedMs();
-	m_jsonSettings["pacer-fixed-ms"] = value;
-	if (old != value)
-		pacerFixedMsChanged();
-}
-
 void Settings::restore_defaults()
 {
 	m_jsonSettings.erase("encoder");
