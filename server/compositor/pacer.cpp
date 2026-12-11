@@ -152,7 +152,10 @@ void pacer::on_feedback(const wivrn::from_headset::feedback & feedback, const cl
 			U_LOG_I("pacer: safe=%.2fms enc=%.2fms net=%.2fms vdec=%.2fms dec=%.2fms blit=%.2fms disp=%.2fms r2d=%.2fms",
 			        safe_present_to_decoded_ns * 1e-6,
 			        (feedback.encode_end - feedback.encode_begin) * 1e-6,
-			        (offset.from_headset(feedback.received_last_packet) - feedback.send_begin) * 1e-6,
+			        // both stamps are in the headset clock domain: timing_info is converted
+			        // server-side (video_encoder.cpp clock.to_headset), received_last_packet is
+			        // client-stamped. The difference cancels the clock-offset estimate.
+			        (feedback.received_last_packet - feedback.send_begin) * 1e-6,
 			        (feedback.received_from_decoder - feedback.sent_to_decoder) * 1e-6,
 			        (times.decoded - times.present) * 1e-6,
 			        (offset.from_headset(feedback.blitted) - times.present) * 1e-6,
