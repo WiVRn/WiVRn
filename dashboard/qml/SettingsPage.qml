@@ -214,9 +214,14 @@ Kirigami.ScrollablePage {
                     toolTipText: i18n("Stream the full-resolution image without foveated encoding.\nRemoves headset-side foveation GPU work; pairs well with PC-side sharpening.")
                 }
             }
-            Controls.CheckBox {
-                id: pacer_bypass
-                text: i18n("Bypass adaptive pacer (fixed pipeline delay)")
+            RowLayout {
+                Controls.CheckBox {
+                    id: pacer_bypass
+                    text: i18n("Bypass adaptive pacer (fixed pipeline delay)")
+                }
+                Kirigami.ContextualHelpButton {
+                    toolTipText: i18n("Use a fixed present-to-decoded pipeline delay instead of adaptive (P95) pacing.\nThe right mode is game-dependent: adaptive pacing suits variable-load titles such as Beat Saber; a fixed delay can suit applications with very stable frame pacing.\nThis is a global setting - switch it per game if needed.")
+                }
             }
             RowLayout {
                 visible: pacer_bypass.checked
