@@ -25,6 +25,9 @@
 #include "configuration.h"
 #include "decoder/shard_accumulator.h"
 #include "foveation.h"
+#ifndef __ANDROID__
+#include "linux/hid.h"
+#endif
 #include "render/imgui_impl.h"
 #include "scene.h"
 #include "scenes/input_profile.h"
@@ -116,6 +119,10 @@ private:
 	std::atomic<XrTime> scheduled_derived_pose = 0; // Tracking thread will compute derived pose when time is reached
 	std::atomic<bool> recenter_requested = false;
 	std::atomic<bool> hid_forwarding = false;
+#ifndef __ANDROID__
+	std::optional<linux_hid::input_handler> input_capture;
+	void update_input_capture();
+#endif
 	std::atomic<XrDuration> display_time_phase = 0;
 	std::atomic<XrDuration> display_time_period = 0;
 	XrTime last_display_time = 0;

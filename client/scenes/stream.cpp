@@ -588,10 +588,35 @@ void scenes::stream::on_focused()
 		session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_CPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT);
 		session.set_performance_level(XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_LOW_EXT);
 	}
+
+#ifndef __ANDROID__
+	update_input_capture();
+#endif
 }
+
+#ifndef __ANDROID__
+void scenes::stream::update_input_capture()
+{
+	const auto & config = application::get_config();
+	if (not focused or state_ != state::streaming or not hid_forwarding or
+	    (not config.forward_keyboard and not config.forward_mouse))
+	{
+		input_capture.reset();
+		return;
+	}
+
+	if (not input_capture)
+		input_capture.emplace();
+
+	input_capture->poll(*this, config.forward_keyboard, config.forward_mouse);
+}
+#endif
 
 void scenes::stream::on_unfocused()
 {
+#ifndef __ANDROID__
+	input_capture.reset();
+#endif
 	renderer->wait_idle(); // Must be before the scene data because the renderer uses its descriptor sets;
 	world.clear();
 	input.reset();
@@ -604,6 +629,9 @@ void scenes::stream::on_unfocused()
 
 scenes::stream::~stream()
 {
+#ifndef __ANDROID__
+	input_capture.reset();
+#endif
 	exit();
 
 	if (tracking_thread && tracking_thread->joinable())
@@ -832,8 +860,16 @@ bool scenes::stream::is_gui_interactable() const
 
 void scenes::stream::render(const XrFrameState & frame_state)
 {
+#ifndef __ANDROID__
+	update_input_capture();
+#endif
 	if (state_ == state::shutdown)
+	{
+#ifndef __ANDROID__
+		input_capture.reset();
+#endif
 		application::pop_scene();
+	}
 
 	display_time_phase = frame_state.predictedDisplayPeriod ? frame_state.predictedDisplayTime % frame_state.predictedDisplayPeriod : 0;
 	display_time_period = frame_state.predictedDisplayPeriod;
@@ -858,6 +894,9 @@ void scenes::stream::render(const XrFrameState & frame_state)
 		});
 
 		next_gui_status = stream_tab::hidden;
+#ifndef __ANDROID__
+		input_capture.reset();
+#endif
 		application::pop_scene();
 	}
 
