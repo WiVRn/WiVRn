@@ -353,7 +353,12 @@ jobs:
 
           APPNAME=WiVRn
 
-          KS_OPTS="-DCPACK_APK_KEYSTORE=$(pwd)/ks.keystore -DCPACK_APK_KEYSTORE_PASSWORD=$(cat signing_key_password) -DCPACK_APK_KEY_ALIAS=default_key -DCPACK_APK_KEY_PASSWORD=$(cat signing_key_password)"
+          # Signing secrets are not available on forks: build unsigned
+          KS_OPTS=""
+          if [ -f signing_key_password ]
+          then
+            KS_OPTS="-DCPACK_APK_KEYSTORE=$(pwd)/ks.keystore -DCPACK_APK_KEYSTORE_PASSWORD=$(cat signing_key_password) -DCPACK_APK_KEY_ALIAS=default_key -DCPACK_APK_KEY_PASSWORD=$(cat signing_key_password)"
+          fi
 
         else
           VERSION_CODE=1
